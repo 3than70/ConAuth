@@ -5,8 +5,29 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MIN_ADMIN_PASSWORD_LENGTH = 12
+MIN_SECRET_KEY_LENGTH = 32
+MIN_STATIC_TOKEN_LENGTH = 32
+
+# Published defaults and example placeholders. None of these may start the process.
+FORBIDDEN_SECRETS = frozenset(
+    {
+        "change-me",
+        "change-me-now",
+        "dev-secret",
+        "dev-secret-change-me",
+        "replace-me",
+        "replace-with-a-long-random-string",
+        "changeme",
+        "password",
+        "admin",
+        "secret",
+        "conauth",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -18,27 +39,65 @@ class Settings(BaseSettings):
     )
 
     public_url: str = Field(default="http://localhost:8080", alias="CONAUTH_PUBLIC_URL")
-    admin_password: str = Field(default="change-me", alias="CONAUTH_ADMIN_PASSWORD")
-    secret_key: str = Field(default="dev-secret-change-me", alias="CONAUTH_SECRET_KEY")
+    admin_password: str = Field(alias="CONAUTH_ADMIN_PASSWORD")
+    secret_key: str = Field(alias="CONAUTH_SECRET_KEY")
     database_url: str = Field(
         default="sqlite:///./data/conauth.db",
         alias="CONAUTH_DATABASE_URL",
     )
     config_path: str = Field(default="", alias="CONAUTH_CONFIG")
     static_token: str = Field(default="", alias="CONAUTH_STATIC_TOKEN")
+    static_token_servers: str = Field(default="", alias="CONAUTH_STATIC_TOKEN_SERVERS")
+    static_token_break_glass: bool = Field(default=False, alias="CONAUTH_STATIC_TOKEN_BREAK_GLASS")
     host: str = Field(default="0.0.0.0", alias="CONAUTH_HOST")
     port: int = Field(default=8080, alias="CONAUTH_PORT")
     access_token_ttl: int = Field(default=3600, alias="CONAUTH_ACCESS_TOKEN_TTL")
     refresh_token_ttl: int = Field(default=60 * 60 * 24 * 30, alias="CONAUTH_REFRESH_TOKEN_TTL")
     auth_code_ttl: int = Field(default=600, alias="CONAUTH_AUTH_CODE_TTL")
     allowed_origins: str = Field(default="", alias="CONAUTH_ALLOWED_ORIGINS")
+    non_production: bool = Field(default=False, alias="CONAUTH_NON_PRODUCTION")
     cimd_allow_http: bool = Field(default=False, alias="CONAUTH_CIMD_ALLOW_HTTP")
     cimd_allow_private: bool = Field(default=False, alias="CONAUTH_CIMD_ALLOW_PRIVATE")
+    login_ip_limit: int = Field(default=10, alias="CONAUTH_LOGIN_IP_LIMIT")
+    login_global_limit: int = Field(default=50, alias="CONAUTH_LOGIN_GLOBAL_LIMIT")
+    login_window_seconds: int = Field(default=900, alias="CONAUTH_LOGIN_WINDOW_SECONDS")
+    login_lockout_failures: int = Field(default=5, alias="CONAUTH_LOGIN_LOCKOUT_FAILURES")
+    login_lockout_seconds: int = Field(default=900, alias="CONAUTH_LOGIN_LOCKOUT_SECONDS")
+    login_delay_base: float = Field(default=0.25, alias="CONAUTH_LOGIN_DELAY_BASE")
+    cimd_fetch_limit: int = Field(default=30, alias="CONAUTH_CIMD_FETCH_LIMIT")
+    cimd_fetch_window_seconds: int = Field(default=60, alias="CONAUTH_CIMD_FETCH_WINDOW_SECONDS")
 
     @field_validator("public_url")
     @classmethod
     def strip_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("admin_password", "secret_key", "static_token", mode="before")
+    @classmethod
+    def empty_as_blank(cls, value: object) -> object:
+        if value is None:
+            return ""
+        return value
+
+    @model_validator(mode="after")
+    def enforce_runtime_secrets(self) -> Settings:
+        _require_secret("CONAUTH_ADMIN_PASSWORD", self.admin_password, MIN_ADMIN_PASSWORD_LENGTH)
+        _require_secret("CONAUTH_SECRET_KEY", self.secret_key, MIN_SECRET_KEY_LENGTH)
+        token = self.static_token.strip()
+        self.static_token = token
+        if token:
+            _require_secret("CONAUTH_STATIC_TOKEN", token, MIN_STATIC_TOKEN_LENGTH)
+            if self.cookie_secure and not self.static_token_break_glass:
+                raise ValueError(
+                    "CONAUTH_STATIC_TOKEN is refused when CONAUTH_PUBLIC_URL is HTTPS "
+                    "unless CONAUTH_STATIC_TOKEN_BREAK_GLASS is set"
+                )
+            if not self.static_token_server_ids():
+                raise ValueError(
+                    "CONAUTH_STATIC_TOKEN requires CONAUTH_STATIC_TOKEN_SERVERS "
+                    "with one or more MCP server ids"
+                )
+        return self
 
     def resolved_config_path(self) -> Path:
         if self.config_path:
@@ -65,9 +124,31 @@ class Settings(BaseSettings):
         )
         return extras
 
+    def static_token_server_ids(self) -> set[str]:
+        return {item.strip() for item in self.static_token_servers.split(",") if item.strip()}
+
+    def cimd_http_allowed(self) -> bool:
+        return self._insecure_cimd_mode() and self.cimd_allow_http
+
+    def cimd_private_allowed(self) -> bool:
+        return self._insecure_cimd_mode() and self.cimd_allow_private
+
+    def _insecure_cimd_mode(self) -> bool:
+        return self.non_production and not self.cookie_secure
+
     @property
     def cookie_secure(self) -> bool:
         return self.public_url.startswith("https://")
+
+
+def _require_secret(name: str, value: str, min_length: int) -> None:
+    stripped = (value or "").strip()
+    if not stripped:
+        raise ValueError(f"{name} must be set")
+    if stripped.lower() in FORBIDDEN_SECRETS or stripped in FORBIDDEN_SECRETS:
+        raise ValueError(f"{name} must not use a published default or placeholder")
+    if len(stripped) < min_length:
+        raise ValueError(f"{name} must be at least {min_length} characters")
 
 
 @lru_cache

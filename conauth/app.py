@@ -16,7 +16,9 @@ from conauth.config import load_config
 from conauth.db import init_db
 from conauth.mcp.manager import McpManager
 from conauth.mcp.routes import router as mcp_router
+from conauth.oauth.cimd import reset_cimd_limiter
 from conauth.oauth.routes import router as oauth_router
+from conauth.ratelimit import LoginGuard
 from conauth.settings import Settings, get_settings
 from conauth.web.admin import router as admin_router
 
@@ -28,6 +30,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    reset_cimd_limiter()
     init_db(settings)
     config = load_config(settings.resolved_config_path())
     manager = McpManager(config)
@@ -44,6 +47,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.manager = manager
     app.state.templates = templates
     app.state.config = config
+    app.state.login_guard = LoginGuard(
+        ip_limit=settings.login_ip_limit,
+        global_limit=settings.login_global_limit,
+        window_seconds=settings.login_window_seconds,
+        lockout_failures=settings.login_lockout_failures,
+        lockout_seconds=settings.login_lockout_seconds,
+        delay_base=settings.login_delay_base,
+    )
 
     static_dir = WEB_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)

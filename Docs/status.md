@@ -23,7 +23,7 @@ The bundled demo server is `conauth.demo_mcp` with tools `echo`, `add`, and `pin
 Local:
 
 - `ruff check conauth tests` passed
-- `pytest -q` reported 18 passed
+- `pytest -q` reported 38 passed
 - Live smoke covered discovery, 401 `WWW-Authenticate`, OAuth login/consent, stdio `tools/call`, and refresh
 - Browser checks covered landing, login, admin, discovery JSON, and mobile layout
 
@@ -39,8 +39,9 @@ CI on the merged branch, including commit `688b8e7`:
 - GET SSE is a keepalive stream, not resumable.
 - Legacy HTTP+SSE transport is not implemented.
 - One stdio process is shared by every client of that server id.
-- Default secrets in settings are development placeholders. Production must set `CONAUTH_ADMIN_PASSWORD` and `CONAUTH_SECRET_KEY`.
-- `CONAUTH_STATIC_TOKEN` bypasses OAuth when set. Leave it empty in production unless a script needs it.
+- The process refuses to start unless `CONAUTH_ADMIN_PASSWORD` and `CONAUTH_SECRET_KEY` are unique and long enough.
+- `CONAUTH_STATIC_TOKEN` is unset by default. When set it must name allowed servers, and HTTPS public URLs refuse it unless break-glass is enabled.
+- stdio children get an isolated HOME and working directory. The default Docker image still runs those children as the same non-root uid as ConAuth.
 - Docker Compose PostgreSQL is behind the `postgres` profile and is unused until `CONAUTH_DATABASE_URL` points at it.
 
 ## Next steps

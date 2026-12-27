@@ -44,10 +44,12 @@ def test_http_upstream_bridge(tmp_path: Path, monkeypatch) -> None:
     )
     monkeypatch.setenv("CONAUTH_PUBLIC_URL", "http://testserver")
     monkeypatch.setenv("CONAUTH_ADMIN_PASSWORD", "test-admin-password")
-    monkeypatch.setenv("CONAUTH_SECRET_KEY", "test-secret-key-please-change")
+    monkeypatch.setenv("CONAUTH_SECRET_KEY", "test-secret-key-please-change-now")
     monkeypatch.setenv("CONAUTH_DATABASE_URL", f"sqlite:///{tmp_path / 'conauth.db'}")
     monkeypatch.setenv("CONAUTH_CONFIG", str(config_path))
-    monkeypatch.setenv("CONAUTH_STATIC_TOKEN", "static-test-token")
+    monkeypatch.setenv("CONAUTH_STATIC_TOKEN", "static-test-token-please-do-not-use")
+    monkeypatch.setenv("CONAUTH_STATIC_TOKEN_SERVERS", "remote")
+    monkeypatch.setenv("CONAUTH_LOGIN_DELAY_BASE", "0")
     reset_settings()
     settings = Settings()
     try:
@@ -65,7 +67,7 @@ def test_http_upstream_bridge(tmp_path: Path, monkeypatch) -> None:
                     },
                 },
                 headers={
-                    "Authorization": "Bearer static-test-token",
+                    "Authorization": "Bearer static-test-token-please-do-not-use",
                     "Accept": "application/json",
                 },
             )
@@ -80,7 +82,7 @@ def test_http_upstream_bridge(tmp_path: Path, monkeypatch) -> None:
                     "params": {"name": "ping", "arguments": {}},
                 },
                 headers={
-                    "Authorization": "Bearer static-test-token",
+                    "Authorization": "Bearer static-test-token-please-do-not-use",
                     "Accept": "application/json",
                     "Mcp-Session-Id": session_id,
                 },

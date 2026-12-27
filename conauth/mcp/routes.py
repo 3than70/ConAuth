@@ -52,6 +52,10 @@ def _authenticate(request: Request, server_id: str) -> tuple[str, str] | JSONRes
     if not token:
         return _unauthorized(request, server_id)
     if settings.static_token and constant_time_equals(token, settings.static_token):
+        allowed = settings.static_token_server_ids()
+        if server_id not in allowed:
+            return _unauthorized(request, server_id)
+        _audit("static-token", server_id, "static_token", "", 0.0, "ok")
         return ("static-token", "static")
     with session_scope() as session:
         row = lookup_access_token(session, token)

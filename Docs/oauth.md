@@ -23,7 +23,7 @@ Authorization server metadata advertises `registration_endpoint`, `offline_acces
 
 **Dynamic Client Registration.** `POST /register` accepts JSON with `redirect_uris`. Redirects must be HTTPS, or HTTP on `localhost`, `127.0.0.1`, or `::1`. Public clients use `token_endpoint_auth_method: none`. Confidential clients receive a secret.
 
-**CIMD.** If `client_id` is an `http://` or `https://` URL, `conauth/oauth/cimd.py` fetches the metadata document. Production requires HTTPS, a path, and a public address. Tests set `CONAUTH_CIMD_ALLOW_HTTP` and `CONAUTH_CIMD_ALLOW_PRIVATE`. CIMD clients are stored as public clients. `private_key_jwt` is accepted in the document check and then treated as `none`; signed client assertions are not implemented.
+**CIMD.** If `client_id` is an `http://` or `https://` URL, `conauth/oauth/cimd.py` fetches the metadata document. Production requires HTTPS, a path, and a global unicast address. The fetcher resolves DNS, rejects CGNAT (`100.64.0.0/10`) and other special-use ranges, connects to the pinned address with TLS hostname verification, re-checks the peer after connect, streams at most 64 KiB, requires a JSON Content-Type, ignores environment proxies, and rate-limits fetches. Authorize and token handlers validate the other request parameters before any CIMD fetch. `CONAUTH_CIMD_ALLOW_HTTP` and `CONAUTH_CIMD_ALLOW_PRIVATE` are ignored unless `CONAUTH_NON_PRODUCTION=true` and `CONAUTH_PUBLIC_URL` is HTTP. CIMD clients are stored as public clients. `private_key_jwt` is accepted in the document check and then treated as `none`; signed client assertions are not implemented.
 
 ## Authorization Code + PKCE
 
@@ -55,4 +55,4 @@ Refresh rotates the token: the old refresh token is revoked and a new pair is is
 
 ## Login cookie
 
-`POST /login` compares the password to `CONAUTH_ADMIN_PASSWORD` and sets a signed `conauth_admin` cookie (`conauth/web/session.py`). The same password protects `/admin`.
+`POST /login` compares the password to `CONAUTH_ADMIN_PASSWORD` with a length-safe constant-time check and sets a signed `conauth_admin` cookie (`conauth/web/session.py`). The same password protects `/admin`. Login is rate-limited by IP and globally, with progressive delay and lockout after repeated failures.
