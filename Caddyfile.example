@@ -1,0 +1,11 @@
+# Example Caddy reverse proxy for a VPS.
+# Install Caddy, point DNS at the host, then:
+#   sudo cp Caddyfile.example /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# Claude requires HTTPS on port 443 with no custom port in the URL.
+
+conauth.example.com {
+    encode gzip
+    reverse_proxy 127.0.0.1:8080
+}

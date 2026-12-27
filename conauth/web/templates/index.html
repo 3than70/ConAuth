@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="top">
+  <div>
+    <h1>ConAuth</h1>
+    <p class="muted">OAuth 2.1 bridge for remote MCP</p>
+  </div>
+  <a class="btn" href="/admin">Admin</a>
+</header>
+<div class="card">
+  <h2>Remote MCP endpoints</h2>
+  <p class="muted">Connect Claude, ChatGPT, Gemini, or Grok to one of these Streamable HTTP URLs. Each endpoint requires an OAuth 2.1 access token.</p>
+  <ul>
+    {% for server in servers %}
+    <li><code>{{ server.endpoint }}</code></li>
+    {% else %}
+    <li class="muted">No MCP servers configured.</li>
+    {% endfor %}
+  </ul>
+</div>
+<div class="card">
+  <h2>Discovery</h2>
+  <ul>
+    <li><a href="/.well-known/oauth-protected-resource">Protected resource metadata</a></li>
+    <li><a href="/.well-known/oauth-authorization-server">Authorization server metadata</a></li>
+    <li><a href="/health">Health</a></li>
+  </ul>
+</div>
+{% endblock %}

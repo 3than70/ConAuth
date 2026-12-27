@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="top">
+  <div>
+    <h1>ConAuth admin</h1>
+    <p class="muted">{{ public_url }}</p>
+  </div>
+  <form method="post" action="/logout"><button class="secondary" type="submit">Sign out</button></form>
+</header>
+
+<div class="card">
+  <h2>MCP servers</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Server</th><th>Status</th><th>Endpoint</th><th>Tools</th></tr></thead>
+    <tbody>
+    {% for server in servers %}
+      <tr>
+        <td><strong>{{ server.id }}</strong><br><span class="muted">{{ server.transport }}</span></td>
+        <td class="{{ 'ok' if server.status == 'running' else 'bad' }}">{{ server.status }}{% if server.last_error %}<br><span class="muted">{{ server.last_error }}</span>{% endif %}</td>
+        <td><code>{{ public_url }}{{ server.endpoint }}</code></td>
+        <td>
+          {% if server.tools %}
+          <ul class="tools">
+            {% for tool in server.tools %}
+            <li>{{ tool.name }}</li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <span class="muted">No tools reported</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">No servers configured.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>OAuth clients</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Client</th><th>Type</th><th>Redirect URIs</th><th></th></tr></thead>
+    <tbody>
+    {% for client in clients %}
+      <tr>
+        <td><strong>{{ client.client_name }}</strong><br><code>{{ client.client_id }}</code>{% if client.revoked %} <span class="bad">revoked</span>{% endif %}</td>
+        <td>{{ client.registration_type }}</td>
+        <td>{% for uri in client.redirect_uris %}<div><code>{{ uri }}</code></div>{% endfor %}</td>
+        <td>
+          {% if not client.revoked %}
+          <form method="post" action="/admin/clients/revoke">
+            <input type="hidden" name="client_id" value="{{ client.client_id }}">
+            <button class="danger" type="submit">Revoke</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">No registered clients yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Active sessions</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Client</th><th>Resource</th><th>Expires</th><th></th></tr></thead>
+    <tbody>
+    {% for item in sessions %}
+      <tr>
+        <td><code>{{ item.client_id }}</code></td>
+        <td><code>{{ item.resource }}</code></td>
+        <td>{{ item.expires_at }}</td>
+        <td>
+          <form method="post" action="/admin/sessions/{{ item.token_hash }}/revoke">
+            <button class="danger" type="submit">Revoke</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">No active access tokens.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Audit log</h2>
+  <p class="muted">Tool calls only. Arguments and secrets are never stored.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Time</th><th>Client</th><th>Server</th><th>Tool</th><th>Latency</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for event in audit %}
+      <tr>
+        <td>{{ event.created_at }}</td>
+        <td><code>{{ event.client_id }}</code></td>
+        <td>{{ event.server_id }}</td>
+        <td>{{ event.tool }}</td>
+        <td>{{ event.latency_ms }} ms</td>
+        <td class="{{ 'ok' if event.status == 'ok' else 'bad' }}">{{ event.status }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No tool calls recorded yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,1 +1,148 @@
-# Conauth
+# ConAuth
+
+ConAuth is a lightweight, self-hostable bridge that turns any local MCP server (stdio or HTTP) into a remote MCP endpoint (Streamable HTTP) secured by OAuth 2.1. Claude, ChatGPT, Gemini, and Grok can connect to it directly. There is no external identity provider: no Keycloak, Authentik, or Auth0.
+
+```
+ AI client (Claude / ChatGPT / Gemini / Grok)
+        │  HTTPS + OAuth 2.1 (PKCE, DCR/CIMD)
+        ▼
+ ┌─────────────────────────────────────────┐
+ │                 ConAuth                 │
+ │  /.well-known  /authorize  /token       │
+ │  /register     /admin      /mcp/{id}    │
+ └───────────────┬─────────────┬───────────┘
+                 │             │
+        stdio subprocess    HTTP upstream
+        (supervised)        (proxied)
+                 │             │
+                 ▼             ▼
+           local MCP        remote MCP
+```
+
+## 60-second quickstart
+
+Requirements: Docker and Docker Compose.
+
+```bash
+git clone https://github.com/Than70/Conauth.git
+cd Conauth
+cp .env.example .env
+cp conauth.example.yaml conauth.yaml
+# Edit .env: set CONAUTH_ADMIN_PASSWORD and CONAUTH_SECRET_KEY
+docker compose up -d
+```
+
+The demo MCP server is now available at `http://localhost:8080/mcp/demo`. Open `http://localhost:8080/admin` and sign in with the admin password.
+
+For a public HTTPS hostname, put Caddy (or any reverse proxy) in front. See [Caddyfile.example](Caddyfile.example). Claude requires HTTPS on port 443.
+
+### Local Python install
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env
+cp conauth.example.yaml conauth.yaml
+export $(grep -v '^#' .env | xargs)
+python -m conauth
+```
+
+## Configuration
+
+`conauth.yaml` declares upstream MCP servers.
+
+```yaml
+mcp_servers:
+  demo:
+    command: python3
+    args: ["-m", "conauth.demo_mcp"]
+    env: {}
+
+  filesystem:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+    env:
+      EXAMPLE_TOKEN: "${EXAMPLE_TOKEN}"
+
+  remote:
+    url: http://127.0.0.1:9000/mcp
+    headers:
+      Authorization: "Bearer ${UPSTREAM_TOKEN}"
+```
+
+Each server is exposed at `POST /mcp/{server_id}` using MCP Streamable HTTP (JSON-RPC 2.0, with optional `text/event-stream` responses).
+
+stdio processes are supervised: ConAuth starts them, restarts them after a crash, and gives each subprocess a reduced environment (`PATH`, locale, and the `env` map from config). Host secrets are not inherited unless you list them.
+
+HTTP upstreams are proxied. The caller's OAuth token is never forwarded. Configure upstream credentials in `headers` if the upstream needs them.
+
+Environment variables are listed in [.env.example](.env.example). Storage defaults to SQLite. Set `CONAUTH_DATABASE_URL` to a PostgreSQL URL to use Postgres (`docker compose --profile postgres up -d`).
+
+## Connect Claude
+
+1. Deploy ConAuth on a public HTTPS URL, for example `https://conauth.example.com`.
+2. In Claude, open **Customize → Connectors → Add custom connector**.
+3. Enter the MCP URL, for example `https://conauth.example.com/mcp/demo`.
+4. Choose **OAuth**. Prefer **Claude's OAuth client (CIMD)** or **Automatic registration (DCR)**. Both are supported.
+5. If you register your own client, use redirect URI `https://claude.ai/api/mcp/auth_callback`.
+6. When the browser opens, enter the ConAuth admin password and approve access.
+7. Enable the connector in a conversation and call a tool.
+
+Claude requests `offline_access` when it is listed in authorization server metadata. ConAuth advertises that scope and issues rotating refresh tokens.
+
+## Connect ChatGPT
+
+Custom MCP servers are available on ChatGPT Business, Enterprise, and Edu.
+
+1. Open **Plugins → Add custom MCP server**.
+2. Enter a name and the HTTPS MCP URL, for example `https://conauth.example.com/mcp/demo`.
+3. Choose **OAuth**. ChatGPT can use CIMD or Dynamic Client Registration.
+4. Complete the ConAuth login and consent screen.
+5. Scan tools, create the plugin, then `@mention` it in a chat.
+
+ChatGPT needs refresh tokens. ConAuth advertises `offline_access` in `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`.
+
+## Connect Gemini and Grok
+
+- **Gemini:** gemini.google.com → Settings → Connected Apps → Add a custom app. Enter the MCP URL and complete OAuth. Gemini can register a client automatically when DCR is available.
+- **Grok:** [grok.com/connectors](https://grok.com/connectors) → New Connector → Custom. Enter the MCP URL and complete authentication.
+
+The server must be reachable over public HTTPS.
+
+## Security model
+
+- **OAuth 2.1 authorization server** built in. Authorization Code with mandatory PKCE `S256`. Tokens are audience-bound with Resource Indicators (RFC 8707).
+- **Discovery:** RFC 9728 protected resource metadata and RFC 8414 authorization server metadata. Unauthenticated MCP calls return `401` with `WWW-Authenticate: Bearer resource_metadata="..."`.
+- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. CIMD fetches are HTTPS-only in production, with SSRF checks that reject private addresses.
+- **Refresh tokens** are issued for `offline_access`, rotated on use, and revoked as a family if a rotated token is reused.
+- **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009.
+- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. Redirect URIs must be exact matches and must be HTTPS or localhost.
+- **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty in production unless you need it.
+- **No token passthrough.** ConAuth validates the caller token, then talks to the upstream MCP server with its own process or configured headers.
+- **Audit log** records timestamp, client, server, tool, latency, and status. Tool arguments and secrets are not stored.
+- **Origin checks** on MCP endpoints reject unexpected browser Origins (DNS rebinding). Requests without an Origin header are allowed so cloud MCP clients can connect.
+- Serve ConAuth over HTTPS in production. Put TLS on Caddy or another reverse proxy.
+
+## Admin dashboard
+
+`/admin` shows:
+
+- Live status of each MCP server and the tools it exposes
+- Registered OAuth clients, with one-click revoke
+- Active access-token sessions, with one-click revoke
+- The audit log of tool calls
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+ruff check conauth tests
+pytest -q
+```
+
+CI runs ruff, pytest, and a Docker build.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

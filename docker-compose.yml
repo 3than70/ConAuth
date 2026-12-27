@@ -1,0 +1,32 @@
+services:
+  conauth:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      CONAUTH_CONFIG: /app/conauth.yaml
+      CONAUTH_DATABASE_URL: ${CONAUTH_DATABASE_URL:-sqlite:////data/conauth.db}
+    volumes:
+      - ./conauth.yaml:/app/conauth.yaml:ro
+      - conauth-data:/data
+    restart: unless-stopped
+
+  # Optional PostgreSQL. Start with:
+  #   docker compose --profile postgres up -d
+  # and set CONAUTH_DATABASE_URL=postgresql+psycopg://conauth:conauth@db:5432/conauth
+  db:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: conauth
+      POSTGRES_PASSWORD: conauth
+      POSTGRES_DB: conauth
+    volumes:
+      - conauth-pg:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  conauth-data:
+  conauth-pg:
