@@ -2,8 +2,10 @@
 
 This branch contains the Medium and Low security fixes on top of the Critical and High fixes already merged to main.
 
-Pull request: pending  
-Base: `main` at `8542b4d`
+Pull request: https://github.com/Than70/ConAuth/pull/5  
+Branch: `cursor/fix-medium-low-security-4039`  
+Base: `main` at `8542b4d`  
+State: open, not merged
 
 ## What was built
 
