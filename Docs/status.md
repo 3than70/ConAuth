@@ -26,13 +26,13 @@ Local:
 - Live smoke covered discovery, 401 `WWW-Authenticate`, OAuth login/consent, stdio `tools/call`, and refresh
 - Browser checks covered landing, login, admin, discovery JSON, and mobile layout
 
-CI on commit `8fc3010`:
+CI on commit `688b8e7` (Docs/ and `.gitignore`):
 
 - ruff passed
 - pytest 18 passed
 - Docker image `conauth:ci` built
 
-Later commits that only add documentation still need a green CI run after they are pushed.
+The previous green run was `8fc3010`, before the documentation commit.
 
 ## Known limits
 
