@@ -1,0 +1,20 @@
+# Copy to conauth.yaml and edit for your MCP servers.
+# stdio servers are launched as supervised subprocesses.
+# http servers are proxied to an existing Streamable HTTP MCP endpoint.
+
+mcp_servers:
+  demo:
+    command: python3
+    args: ["-m", "conauth.demo_mcp"]
+    env: {}
+
+  # filesystem:
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+  #   env:
+  #     EXAMPLE_TOKEN: "${EXAMPLE_TOKEN}"
+
+  # remote:
+  #   url: http://127.0.0.1:9000/mcp
+  #   headers:
+  #     Authorization: "Bearer ${UPSTREAM_TOKEN}"

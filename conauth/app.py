@@ -1,0 +1,71 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.requests import Request
+
+from conauth.config import load_config
+from conauth.db import init_db
+from conauth.mcp.manager import McpManager
+from conauth.mcp.routes import router as mcp_router
+from conauth.oauth.routes import router as oauth_router
+from conauth.settings import Settings, get_settings
+from conauth.web.admin import router as admin_router
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("conauth")
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    init_db(settings)
+    config = load_config(settings.resolved_config_path())
+    manager = McpManager(config)
+    templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await manager.start()
+        yield
+        await manager.stop()
+
+    app = FastAPI(title="ConAuth", version="1.0.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.manager = manager
+    app.state.templates = templates
+    app.state.config = config
+
+    static_dir = WEB_DIR / "static"
+    static_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/", response_class=HTMLResponse)
+    async def index(request: Request) -> HTMLResponse:
+        servers = [
+            {"id": server_id, "endpoint": f"{settings.public_url}/mcp/{server_id}"}
+            for server_id in manager.config.mcp_servers
+        ]
+        return templates.TemplateResponse(
+            request,
+            "index.html",
+            {"title": "ConAuth", "servers": servers, "public_url": settings.public_url},
+        )
+
+    app.include_router(oauth_router)
+    app.include_router(admin_router)
+    app.include_router(mcp_router)
+    return app
