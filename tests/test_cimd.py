@@ -95,6 +95,7 @@ def test_cimd_rejects_non_json_content_type(client: TestClient) -> None:
                 "redirect_uri": "http://127.0.0.1:9876/callback",
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
+                "resource": "http://testserver/mcp/demo",
             },
         )
         assert response.status_code == 400
@@ -124,6 +125,7 @@ def test_cimd_rejects_oversized_document(client: TestClient) -> None:
                 "redirect_uri": "http://127.0.0.1:9876/callback",
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
+                "resource": "http://testserver/mcp/demo",
             },
         )
         assert response.status_code == 400
@@ -222,6 +224,7 @@ def test_cimd_fetch_rate_limit(client: TestClient, settings: Settings) -> None:
             "redirect_uri": redirect_uri,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
+            "resource": "http://testserver/mcp/demo",
         }
         first = client.get("/authorize", params=params)
         assert first.status_code == 200

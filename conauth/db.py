@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine, select
+from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -33,6 +33,7 @@ class OAuthClient(Base):
     token_endpoint_auth_method: Mapped[str] = mapped_column(String(64), default="none")
     registration_type: Mapped[str] = mapped_column(String(32), default="dcr")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -47,6 +48,8 @@ class AuthorizationCode(Base):
     resource: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    issued_access_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    issued_family_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class AccessToken(Base):
@@ -82,6 +85,7 @@ class McpSession(Base):
     session_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     server_id: Mapped[str] = mapped_column(String(128), index=True)
     client_id: Mapped[str] = mapped_column(String(1024), default="")
+    token_hash: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -109,6 +113,15 @@ class CimdCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AdminSession(Base):
+    __tablename__ = "admin_sessions"
+
+    session_id_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
@@ -134,6 +147,28 @@ def init_db(settings: Settings) -> None:
     _engine = create_engine(url, future=True, connect_args=connect_args)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     Base.metadata.create_all(_engine)
+    _migrate_schema(_engine)
+
+
+def _migrate_schema(engine: Engine) -> None:
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    additions = {
+        "oauth_clients": [("last_used_at", "TIMESTAMP")],
+        "authorization_codes": [
+            ("issued_access_hash", "VARCHAR(128)"),
+            ("issued_family_id", "VARCHAR(64)"),
+        ],
+        "mcp_sessions": [("token_hash", "VARCHAR(128) DEFAULT ''")],
+    }
+    with engine.begin() as conn:
+        for table, columns in additions.items():
+            if table not in tables:
+                continue
+            existing = {column["name"] for column in inspector.get_columns(table)}
+            for name, ddl in columns:
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
 def get_engine() -> Engine:
@@ -164,6 +199,7 @@ def get_session() -> Iterator[Session]:
 
 __all__ = [
     "AccessToken",
+    "AdminSession",
     "AuditEvent",
     "AuthorizationCode",
     "Base",

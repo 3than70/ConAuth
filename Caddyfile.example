@@ -4,8 +4,11 @@
 #   sudo systemctl reload caddy
 #
 # Claude requires HTTPS on port 443 with no custom port in the URL.
+# Do not publish ConAuth port 8080 on a public interface. Keep the
+# process on localhost or a private network behind this proxy.
 
 conauth.example.com {
     encode gzip
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
     reverse_proxy 127.0.0.1:8080
 }

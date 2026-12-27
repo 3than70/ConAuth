@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 MIN_ADMIN_PASSWORD_LENGTH = 12
 MIN_SECRET_KEY_LENGTH = 32
 MIN_STATIC_TOKEN_LENGTH = 32
+MIN_POSTGRES_PASSWORD_LENGTH = 16
 
 # Published defaults and example placeholders. None of these may start the process.
 FORBIDDEN_SECRETS = frozenset(
@@ -26,6 +28,18 @@ FORBIDDEN_SECRETS = frozenset(
         "admin",
         "secret",
         "conauth",
+        "replace_db_password",
+        "replace-db-password",
+    }
+)
+
+CONAUTH_SECRET_ENV_NAMES = frozenset(
+    {
+        "CONAUTH_ADMIN_PASSWORD",
+        "CONAUTH_SECRET_KEY",
+        "CONAUTH_STATIC_TOKEN",
+        "CONAUTH_DATABASE_URL",
+        "POSTGRES_PASSWORD",
     }
 )
 
@@ -53,7 +67,7 @@ class Settings(BaseSettings):
     port: int = Field(default=8080, alias="CONAUTH_PORT")
     access_token_ttl: int = Field(default=3600, alias="CONAUTH_ACCESS_TOKEN_TTL")
     refresh_token_ttl: int = Field(default=60 * 60 * 24 * 30, alias="CONAUTH_REFRESH_TOKEN_TTL")
-    auth_code_ttl: int = Field(default=600, alias="CONAUTH_AUTH_CODE_TTL")
+    auth_code_ttl: int = Field(default=60, alias="CONAUTH_AUTH_CODE_TTL")
     allowed_origins: str = Field(default="", alias="CONAUTH_ALLOWED_ORIGINS")
     non_production: bool = Field(default=False, alias="CONAUTH_NON_PRODUCTION")
     cimd_allow_http: bool = Field(default=False, alias="CONAUTH_CIMD_ALLOW_HTTP")
@@ -66,13 +80,21 @@ class Settings(BaseSettings):
     login_delay_base: float = Field(default=0.25, alias="CONAUTH_LOGIN_DELAY_BASE")
     cimd_fetch_limit: int = Field(default=30, alias="CONAUTH_CIMD_FETCH_LIMIT")
     cimd_fetch_window_seconds: int = Field(default=60, alias="CONAUTH_CIMD_FETCH_WINDOW_SECONDS")
+    dcr_ip_limit: int = Field(default=10, alias="CONAUTH_DCR_IP_LIMIT")
+    dcr_global_limit: int = Field(default=30, alias="CONAUTH_DCR_GLOBAL_LIMIT")
+    dcr_window_seconds: int = Field(default=3600, alias="CONAUTH_DCR_WINDOW_SECONDS")
+    dcr_max_clients: int = Field(default=50, alias="CONAUTH_DCR_MAX_CLIENTS")
+    unused_client_ttl: int = Field(default=60 * 60 * 24 * 7, alias="CONAUTH_UNUSED_CLIENT_TTL")
+    mcp_session_idle_seconds: int = Field(default=1800, alias="CONAUTH_MCP_SESSION_IDLE_SECONDS")
+    allow_secret_expansion: bool = Field(default=False, alias="CONAUTH_ALLOW_SECRET_EXPANSION")
+    postgres_password: str = Field(default="", alias="POSTGRES_PASSWORD")
 
     @field_validator("public_url")
     @classmethod
     def strip_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
-    @field_validator("admin_password", "secret_key", "static_token", mode="before")
+    @field_validator("admin_password", "secret_key", "static_token", "postgres_password", mode="before")
     @classmethod
     def empty_as_blank(cls, value: object) -> object:
         if value is None:
@@ -97,6 +119,11 @@ class Settings(BaseSettings):
                     "CONAUTH_STATIC_TOKEN requires CONAUTH_STATIC_TOKEN_SERVERS "
                     "with one or more MCP server ids"
                 )
+        if not self.non_production and not self.public_url.startswith("https://"):
+            raise ValueError(
+                "CONAUTH_PUBLIC_URL must be https:// unless CONAUTH_NON_PRODUCTION=true"
+            )
+        _reject_published_database_password(self.database_url, self.non_production)
         return self
 
     def resolved_config_path(self) -> Path:
@@ -138,7 +165,7 @@ class Settings(BaseSettings):
 
     @property
     def cookie_secure(self) -> bool:
-        return self.public_url.startswith("https://")
+        return self.public_url.startswith("https://") or not self.non_production
 
 
 def _require_secret(name: str, value: str, min_length: int) -> None:
@@ -149,6 +176,17 @@ def _require_secret(name: str, value: str, min_length: int) -> None:
         raise ValueError(f"{name} must not use a published default or placeholder")
     if len(stripped) < min_length:
         raise ValueError(f"{name} must be at least {min_length} characters")
+
+
+def _reject_published_database_password(database_url: str, non_production: bool) -> None:
+    parsed = urlparse(database_url)
+    if parsed.scheme.startswith("sqlite"):
+        return
+    password = parsed.password or ""
+    if password.lower() in FORBIDDEN_SECRETS or password in FORBIDDEN_SECRETS:
+        raise ValueError("CONAUTH_DATABASE_URL must not use a published default database password")
+    if not non_production and password and len(password) < MIN_POSTGRES_PASSWORD_LENGTH:
+        raise ValueError("CONAUTH_DATABASE_URL password must be at least 16 characters")
 
 
 @lru_cache

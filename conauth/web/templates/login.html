@@ -5,6 +5,7 @@
   <p class="muted">Enter the ConAuth admin password to continue.</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="next" value="{{ next }}">
     <label for="password">Admin password</label>
     <input id="password" type="password" name="password" required autofocus>

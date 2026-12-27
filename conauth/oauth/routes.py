@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from conauth.crypto import hash_secret, hash_token, new_token, pkce_s256
 from conauth.db import (
     AccessToken,
     AuthorizationCode,
+    CimdCache,
     OAuthClient,
     RefreshToken,
     session_scope,
@@ -23,14 +25,20 @@ from conauth.oauth.cimd import CimdError, is_cimd_client_id, redirect_registered
 from conauth.oauth.helpers import (
     DEFAULT_SCOPES,
     authenticate_client,
+    bound_mcp_resource,
+    client_allows_grant,
     expiry,
     issuer,
+    normalize_grant_types,
     normalize_resource,
     normalize_scope,
     parse_redirect_uris,
+    redirect_registrable_domain,
     redirect_uri_allowed,
     resource_url,
 )
+from conauth.oauth.pkce import pkce_format_valid
+from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, safe_login_next, validate_browser_post
 from conauth.web.session import is_admin_authenticated
 
 router = APIRouter()
@@ -77,10 +85,86 @@ def _prm(settings, server_id: str | None = None) -> dict[str, Any]:
     }
 
 
+def _aware(value):
+    if value.tzinfo is None:
+        return value.replace(tzinfo=utcnow().tzinfo)
+    return value
+
+
+def _server_ids(request: Request) -> set[str]:
+    return set(request.app.state.manager.config.mcp_servers)
+
+
+def _client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _csrf_from_form(form: dict[str, Any]) -> str:
+    return str(form.get(CSRF_FIELD) or "")
+
+
+def _login_page(request: Request, next_value: str, error: str | None, status: int = 200) -> HTMLResponse:
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {
+            "title": "Sign in to ConAuth",
+            "next": safe_login_next(next_value),
+            "error": error,
+            "csrf_token": ensure_csrf_token(request),
+        },
+        status_code=status,
+    )
+
+
+def revoke_refresh_family(session, family_id: str | None, now) -> None:
+    if not family_id:
+        return
+    for item in session.scalars(select(RefreshToken).where(RefreshToken.family_id == family_id)):
+        item.revoked_at = now
+    for item in session.scalars(select(AccessToken).where(AccessToken.refresh_family == family_id)):
+        item.revoked_at = now
+
+
+def revoke_code_issuance(session, row: AuthorizationCode, now) -> None:
+    if row.issued_access_hash:
+        access = session.get(AccessToken, row.issued_access_hash)
+        if access is not None:
+            access.revoked_at = now
+            if access.refresh_family:
+                revoke_refresh_family(session, access.refresh_family, now)
+    if row.issued_family_id:
+        revoke_refresh_family(session, row.issued_family_id, now)
+
+
+def expire_unused_clients(settings) -> None:
+    now = utcnow()
+    cutoff = now - timedelta(seconds=settings.unused_client_ttl)
+    with session_scope() as session:
+        rows = session.scalars(select(OAuthClient).where(OAuthClient.revoked_at.is_(None))).all()
+        for row in rows:
+            last = row.last_used_at or row.created_at
+            if last is None:
+                continue
+            if _aware(last) <= cutoff:
+                row.revoked_at = now
+        expired_cache = session.scalars(select(CimdCache)).all()
+        for cache in expired_cache:
+            if _aware(cache.expires_at) <= now:
+                session.delete(cache)
+
+
 @router.get("/.well-known/oauth-authorization-server")
-@router.get("/.well-known/openid-configuration")
 async def authorization_server_metadata(request: Request) -> dict[str, Any]:
     return _as_metadata(_settings(request))
+
+
+@router.get("/.well-known/openid-configuration")
+async def openid_configuration() -> JSONResponse:
+    return JSONResponse({"error": "not_found", "error_description": "OIDC is not implemented"}, status_code=404)
 
 
 @router.get("/.well-known/oauth-protected-resource")
@@ -102,6 +186,12 @@ async def protected_resource_metadata_path(request: Request, path: str) -> JSONR
 
 @router.post("/register")
 async def register_client(request: Request) -> JSONResponse:
+    settings = _settings(request)
+    expire_unused_clients(settings)
+    limiter = request.app.state.dcr_limiter
+    ip = _client_ip(request)
+    if not limiter.allow(ip):
+        return _oauth_error("temporarily_unavailable", "registration rate limit exceeded", 429)
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
@@ -113,19 +203,26 @@ async def register_client(request: Request) -> JSONResponse:
         return _oauth_error("invalid_redirect_uri", "redirect_uris is required")
     for uri in redirect_uris:
         if not isinstance(uri, str) or not redirect_uri_allowed(uri):
-            return _oauth_error("invalid_redirect_uri", f"redirect_uri not allowed: {uri}")
+            return _oauth_error("invalid_redirect_uri", "redirect_uri not allowed")
     auth_method = body.get("token_endpoint_auth_method") or "none"
     if auth_method not in {"none", "client_secret_post", "client_secret_basic"}:
         return _oauth_error("invalid_client_metadata", "unsupported token_endpoint_auth_method")
-    grant_types = body.get("grant_types") or ["authorization_code", "refresh_token"]
+    grant_types = normalize_grant_types(body.get("grant_types"))
+    if grant_types is None:
+        return _oauth_error("invalid_client_metadata", "unsupported grant_types")
     client_id = new_token(16)
     client_secret = None if auth_method == "none" else new_token(24)
     with session_scope() as session:
+        active = session.scalar(
+            select(func.count()).select_from(OAuthClient).where(OAuthClient.revoked_at.is_(None))
+        )
+        if int(active or 0) >= settings.dcr_max_clients:
+            return _oauth_error("temporarily_unavailable", "client registration quota exceeded", 429)
         session.add(
             OAuthClient(
                 client_id=client_id,
                 client_secret_hash=hash_secret(client_secret) if client_secret else None,
-                client_name=str(body.get("client_name") or "MCP client"),
+                client_name=str(body.get("client_name") or "MCP client")[:256],
                 redirect_uris=json.dumps(redirect_uris),
                 grant_types=json.dumps(grant_types),
                 token_endpoint_auth_method=auth_method,
@@ -169,10 +266,14 @@ async def _validate_authorize(request: Request, params: dict[str, str]) -> tuple
         return None, "client_id is required"
     if not params["redirect_uri"] or not redirect_uri_allowed(params["redirect_uri"]):
         return None, "redirect_uri is invalid"
-    if params["code_challenge_method"] != "S256" or not params["code_challenge"]:
+    if params["code_challenge_method"] != "S256" or not pkce_format_valid(params["code_challenge"]):
         return None, "PKCE S256 is required"
-    resource = params["resource"] or resource_url(settings)
-    params["resource"] = normalize_resource(resource)
+    if not params["resource"]:
+        return None, "resource is required"
+    bound = bound_mcp_resource(params["resource"], settings, _server_ids(request))
+    if bound is None:
+        return None, "resource must be a single MCP server URL"
+    params["resource"] = bound
     params["scope"] = normalize_scope(params["scope"])
     if is_cimd_client_id(params["client_id"]):
         try:
@@ -192,8 +293,17 @@ async def _validate_authorize(request: Request, params: dict[str, str]) -> tuple
             "client_id": client.client_id,
             "client_name": client.client_name,
             "redirect_uris": parse_redirect_uris(client.redirect_uris),
+            "registration_type": client.registration_type,
+            "registrable_domain": redirect_registrable_domain(params["redirect_uri"]),
         }
     return snapshot, None
+
+
+def _authorize_next(request: Request) -> str:
+    path = request.url.path
+    if request.url.query:
+        return f"{path}?{request.url.query}"
+    return path
 
 
 @router.get("/authorize", response_class=HTMLResponse)
@@ -201,23 +311,16 @@ async def authorize_get(request: Request) -> HTMLResponse:
     params = _authorize_params(dict(request.query_params))
     client, error = await _validate_authorize(request, params)
     templates = request.app.state.templates
+    csrf_token = ensure_csrf_token(request)
     if error:
         return templates.TemplateResponse(
             request,
             "error.html",
-            {"title": "Authorization error", "message": error},
+            {"title": "Authorization error", "message": error, "csrf_token": csrf_token},
             status_code=400,
         )
     if not is_admin_authenticated(request):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {
-                "title": "Sign in to ConAuth",
-                "next": str(request.url),
-                "error": None,
-            },
-        )
+        return _login_page(request, _authorize_next(request), None)
     localhost_warning = params["redirect_uri"].startswith("http://localhost") or params[
         "redirect_uri"
     ].startswith("http://127.0.0.1")
@@ -229,6 +332,7 @@ async def authorize_get(request: Request) -> HTMLResponse:
             "client": client,
             "params": params,
             "localhost_warning": localhost_warning,
+            "csrf_token": csrf_token,
         },
     )
 
@@ -236,14 +340,22 @@ async def authorize_get(request: Request) -> HTMLResponse:
 @router.post("/authorize", response_model=None)
 async def authorize_post(request: Request) -> RedirectResponse | HTMLResponse:
     form = dict(await request.form())
+    templates = request.app.state.templates
+    csrf_token = ensure_csrf_token(request)
+    if not validate_browser_post(request, _csrf_from_form(form)):
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"title": "Authorization error", "message": "CSRF check failed", "csrf_token": csrf_token},
+            status_code=403,
+        )
     params = _authorize_params(form)
     client, error = await _validate_authorize(request, params)
-    templates = request.app.state.templates
     if error:
         return templates.TemplateResponse(
             request,
             "error.html",
-            {"title": "Authorization error", "message": error},
+            {"title": "Authorization error", "message": error, "csrf_token": csrf_token},
             status_code=400,
         )
     if not is_admin_authenticated(request):
@@ -255,7 +367,9 @@ async def authorize_post(request: Request) -> RedirectResponse | HTMLResponse:
         query = {"error": "access_denied"}
         if state:
             query["state"] = state
-        return RedirectResponse(f"{redirect_uri}?{urlencode(query)}", status_code=303)
+        response = RedirectResponse(f"{redirect_uri}?{urlencode(query)}", status_code=303)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     code = new_token(24)
     settings = _settings(request)
@@ -271,11 +385,16 @@ async def authorize_post(request: Request) -> RedirectResponse | HTMLResponse:
                 expires_at=expiry(settings.auth_code_ttl),
             )
         )
+        stored = session.get(OAuthClient, params["client_id"])
+        if stored is not None:
+            stored.last_used_at = utcnow()
     query = {"code": code}
     if state:
         query["state"] = state
     sep = "&" if "?" in redirect_uri else "?"
-    return RedirectResponse(f"{redirect_uri}{sep}{urlencode(query)}", status_code=303)
+    response = RedirectResponse(f"{redirect_uri}{sep}{urlencode(query)}", status_code=303)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def _client_credentials(request: Request, form: dict[str, Any]) -> tuple[str, str | None]:
@@ -307,6 +426,7 @@ def _issue_tokens(
     access = new_token(32)
     family = family_id
     refresh = None
+    access_hash = hash_token(access)
     if "offline_access" in scope.split():
         refresh = new_token(32)
         family = family_id or new_token(12)
@@ -322,7 +442,7 @@ def _issue_tokens(
         )
     session.add(
         AccessToken(
-            token_hash=hash_token(access),
+            token_hash=access_hash,
             client_id=client_id,
             scope=scope,
             resource=resource,
@@ -335,10 +455,17 @@ def _issue_tokens(
         "token_type": "Bearer",
         "expires_in": settings.access_token_ttl,
         "scope": scope,
+        "resource": resource,
+        "_access_hash": access_hash,
+        "_family_id": family,
     }
     if refresh:
         payload["refresh_token"] = refresh
     return payload
+
+
+def _public_token_payload(tokens: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in tokens.items() if not key.startswith("_")}
 
 
 @router.post("/token")
@@ -347,7 +474,7 @@ async def token(request: Request) -> JSONResponse:
     form = dict(await request.form())
     grant_type = str(form.get("grant_type") or "")
     client_id, client_secret = _client_credentials(request, form)
-    resource = normalize_resource(str(form.get("resource") or resource_url(settings)))
+    requested_resource = str(form.get("resource") or "")
     if grant_type not in {"authorization_code", "refresh_token"}:
         return _oauth_error("unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
     if not client_id:
@@ -355,6 +482,8 @@ async def token(request: Request) -> JSONResponse:
     if grant_type == "authorization_code":
         if not str(form.get("code") or "") or not str(form.get("code_verifier") or ""):
             return _oauth_error("invalid_request", "code and code_verifier are required")
+        if not pkce_format_valid(str(form.get("code_verifier") or "")):
+            return _oauth_error("invalid_grant", "PKCE verification failed")
     if grant_type == "refresh_token" and not str(form.get("refresh_token") or ""):
         return _oauth_error("invalid_request", "refresh_token is required")
     if is_cimd_client_id(client_id):
@@ -377,6 +506,8 @@ async def token(request: Request) -> JSONResponse:
             authed = resolved
         if authed is None:
             return _oauth_error("invalid_client", "client authentication failed", 401)
+        if not client_allows_grant(resolved, grant_type):
+            return _oauth_error("unauthorized_client", "grant type is not allowed for this client")
 
         if grant_type == "authorization_code":
             code = str(form.get("code") or "")
@@ -385,66 +516,70 @@ async def token(request: Request) -> JSONResponse:
             if not code or not verifier:
                 return _oauth_error("invalid_request", "code and code_verifier are required")
             row = session.get(AuthorizationCode, hash_token(code))
-            if row is None or row.used_at is not None:
+            now = utcnow()
+            if row is None:
                 return _oauth_error("invalid_grant", "authorization code is invalid")
-            expires = row.expires_at
-            if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=utcnow().tzinfo)
-            if expires <= utcnow():
+            if row.used_at is not None:
+                revoke_code_issuance(session, row, now)
+                return _oauth_error("invalid_grant", "authorization code is invalid")
+            if _aware(row.expires_at) <= now:
                 return _oauth_error("invalid_grant", "authorization code expired")
             if row.client_id != client_id or row.redirect_uri != redirect_uri:
                 return _oauth_error("invalid_grant", "authorization code mismatch")
             if pkce_s256(verifier) != row.code_challenge:
                 return _oauth_error("invalid_grant", "PKCE verification failed")
-            if normalize_resource(row.resource) != resource and resource != normalize_resource(
-                resource_url(settings)
-            ):
-                if resource != normalize_resource(row.resource):
-                    return _oauth_error("invalid_target", "resource does not match authorization")
-            requested = str(form.get("resource") or "")
-            if requested and normalize_resource(requested) not in {
-                normalize_resource(row.resource),
-                normalize_resource(resource_url(settings)),
-            }:
+            resource = normalize_resource(row.resource)
+            if requested_resource and normalize_resource(requested_resource) != resource:
                 return _oauth_error("invalid_target", "resource does not match authorization")
-            row.used_at = utcnow()
+            consumed = session.execute(
+                update(AuthorizationCode)
+                .where(
+                    AuthorizationCode.code_hash == row.code_hash,
+                    AuthorizationCode.used_at.is_(None),
+                )
+                .values(used_at=now)
+            )
+            if consumed.rowcount != 1:
+                session.refresh(row)
+                revoke_code_issuance(session, row, now)
+                return _oauth_error("invalid_grant", "authorization code is invalid")
             tokens = _issue_tokens(session, settings, client_id, row.scope, row.resource)
-            return JSONResponse(tokens)
+            row.issued_access_hash = tokens["_access_hash"]
+            row.issued_family_id = tokens["_family_id"]
+            client_row = session.get(OAuthClient, client_id)
+            if client_row is not None:
+                client_row.last_used_at = now
+            return JSONResponse(_public_token_payload(tokens))
 
         if grant_type == "refresh_token":
             refresh = str(form.get("refresh_token") or "")
             if not refresh:
                 return _oauth_error("invalid_request", "refresh_token is required")
             row = session.get(RefreshToken, hash_token(refresh))
+            now = utcnow()
             if row is None:
                 return _oauth_error("invalid_grant", "refresh token is invalid")
             if row.client_id != client_id:
                 return _oauth_error("invalid_grant", "refresh token client mismatch")
             if row.revoked_at is not None or row.replaced_by is not None:
-                family = session.scalars(
-                    select(RefreshToken).where(RefreshToken.family_id == row.family_id)
-                ).all()
-                now = utcnow()
-                for item in family:
-                    item.revoked_at = now
-                access_rows = session.scalars(
-                    select(AccessToken).where(AccessToken.refresh_family == row.family_id)
-                ).all()
-                for item in access_rows:
-                    item.revoked_at = now
+                revoke_refresh_family(session, row.family_id, now)
                 return _oauth_error("invalid_grant", "refresh token reuse detected")
-            expires = row.expires_at
-            if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=utcnow().tzinfo)
-            if expires <= utcnow():
+            if _aware(row.expires_at) <= now:
                 return _oauth_error("invalid_grant", "refresh token expired")
-            requested_resource = normalize_resource(str(form.get("resource") or row.resource))
-            if requested_resource not in {
-                normalize_resource(row.resource),
-                normalize_resource(resource_url(settings)),
-            }:
+            if requested_resource and normalize_resource(requested_resource) != normalize_resource(row.resource):
                 return _oauth_error("invalid_target", "resource does not match refresh token")
-            row.revoked_at = utcnow()
+            rotated = session.execute(
+                update(RefreshToken)
+                .where(
+                    RefreshToken.token_hash == row.token_hash,
+                    RefreshToken.replaced_by.is_(None),
+                    RefreshToken.revoked_at.is_(None),
+                )
+                .values(revoked_at=now)
+            )
+            if rotated.rowcount != 1:
+                revoke_refresh_family(session, row.family_id, now)
+                return _oauth_error("invalid_grant", "refresh token reuse detected")
             tokens = _issue_tokens(
                 session, settings, client_id, row.scope, row.resource, family_id=row.family_id
             )
@@ -456,12 +591,11 @@ async def token(request: Request) -> JSONResponse:
                     AccessToken.revoked_at.is_(None),
                 )
             ).all()
-            new_hash = hash_token(tokens["access_token"])
-            now = utcnow()
+            new_hash = tokens["_access_hash"]
             for item in old_access:
                 if item.token_hash != new_hash:
                     item.revoked_at = now
-            return JSONResponse(tokens)
+            return JSONResponse(_public_token_payload(tokens))
 
     return _oauth_error("unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
 
@@ -478,26 +612,12 @@ async def revoke(request: Request) -> JSONResponse:
         access = session.get(AccessToken, hashed)
         if access:
             access.revoked_at = now
+            revoke_refresh_family(session, access.refresh_family, now)
         refresh = session.get(RefreshToken, hashed)
         if refresh:
             refresh.revoked_at = now
-            family = session.scalars(
-                select(RefreshToken).where(RefreshToken.family_id == refresh.family_id)
-            ).all()
-            for item in family:
-                item.revoked_at = now
-            access_rows = session.scalars(
-                select(AccessToken).where(AccessToken.refresh_family == refresh.family_id)
-            ).all()
-            for item in access_rows:
-                item.revoked_at = now
+            revoke_refresh_family(session, refresh.family_id, now)
     return JSONResponse({}, status_code=200)
-
-
-def _client_ip(request: Request) -> str:
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
 
 
 @router.post("/login", response_model=None)
@@ -505,22 +625,31 @@ async def login(
     request: Request,
     password: str = Form(...),
     next: str = Form("/admin"),
+    csrf_token: str = Form(""),
 ) -> RedirectResponse | HTMLResponse:
     import asyncio
 
     from conauth.crypto import constant_time_equals
-    from conauth.web.session import set_admin_cookie
+    from conauth.web.session import create_admin_session
 
     settings = _settings(request)
     templates = request.app.state.templates
     guard = request.app.state.login_guard
     ip = _client_ip(request)
+    next_value = safe_login_next(next)
+    if not validate_browser_post(request, csrf_token):
+        return _login_page(request, next_value, "CSRF check failed", 403)
     retry_after = guard.retry_after(ip)
     if retry_after is not None:
         response = templates.TemplateResponse(
             request,
             "login.html",
-            {"title": "Sign in to ConAuth", "next": next, "error": "Too many login attempts"},
+            {
+                "title": "Sign in to ConAuth",
+                "next": next_value,
+                "error": "Too many login attempts",
+                "csrf_token": ensure_csrf_token(request),
+            },
             status_code=429,
         )
         response.headers["Retry-After"] = str(retry_after)
@@ -537,23 +666,33 @@ async def login(
         response = templates.TemplateResponse(
             request,
             "login.html",
-            {"title": "Sign in to ConAuth", "next": next, "error": error},
+            {
+                "title": "Sign in to ConAuth",
+                "next": next_value,
+                "error": error,
+                "csrf_token": ensure_csrf_token(request),
+            },
             status_code=status,
         )
         if locked is not None:
             response.headers["Retry-After"] = str(locked)
         return response
     guard.record_success(ip)
-    target = next if next.startswith("/") else "/admin"
-    response = RedirectResponse(target, status_code=303)
-    set_admin_cookie(response, settings)
+    response = RedirectResponse(next_value, status_code=303)
+    create_admin_session(response, settings, request)
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
 @router.post("/logout")
-async def logout() -> RedirectResponse:
-    from conauth.web.session import clear_admin_cookie
+async def logout(request: Request) -> RedirectResponse:
+    from conauth.web.session import clear_admin_cookie, revoke_admin_session
 
+    form = dict(await request.form())
+    if not validate_browser_post(request, _csrf_from_form(form)):
+        return RedirectResponse("/admin", status_code=303)
+    revoke_admin_session(request)
     response = RedirectResponse("/admin", status_code=303)
     clear_admin_cookie(response)
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response

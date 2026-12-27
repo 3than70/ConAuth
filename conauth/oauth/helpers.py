@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from datetime import timedelta
 from typing import Any
@@ -16,6 +17,23 @@ from conauth.settings import Settings
 
 DEFAULT_SCOPES = ["mcp:tools", "offline_access"]
 ALLOWED_SCOPES = set(DEFAULT_SCOPES)
+SUPPORTED_GRANT_TYPES = ("authorization_code", "refresh_token")
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+MULTI_PART_SUFFIXES = {
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "gov.uk",
+    "com.au",
+    "net.au",
+    "org.au",
+    "co.jp",
+    "com.br",
+    "co.nz",
+    "com.cn",
+    "co.in",
+    "com.sg",
+}
 
 
 def issuer(settings: Settings) -> str:
@@ -38,17 +56,20 @@ def normalize_resource(value: str) -> str:
     return value.rstrip("/")
 
 
+def bound_mcp_resource(resource: str, settings: Settings, server_ids: set[str]) -> str | None:
+    normalized = normalize_resource(resource)
+    prefix = f"{normalize_resource(settings.public_url)}/mcp/"
+    if not normalized.startswith(prefix):
+        return None
+    server_id = normalized[len(prefix) :]
+    if not server_id or "/" in server_id or server_id not in server_ids:
+        return None
+    return normalized
+
+
 def resource_matches(token_resource: str, expected: str, settings: Settings) -> bool:
-    token = normalize_resource(token_resource)
-    expected_n = normalize_resource(expected)
-    public = normalize_resource(settings.public_url)
-    if token == expected_n:
-        return True
-    if token == public:
-        return True
-    if token == f"{public}/mcp":
-        return True
-    return False
+    del settings
+    return normalize_resource(token_resource) == normalize_resource(expected)
 
 
 def parse_redirect_uris(raw: str) -> list[str]:
@@ -61,16 +82,79 @@ def parse_redirect_uris(raw: str) -> list[str]:
     return []
 
 
+def parse_grant_types(raw: str) -> list[str]:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(data, list):
+        return [str(item) for item in data]
+    return []
+
+
+def normalize_grant_types(raw: Any) -> list[str] | None:
+    if raw is None:
+        return list(SUPPORTED_GRANT_TYPES)
+    if not isinstance(raw, list) or not raw:
+        return None
+    grants = [str(item) for item in raw]
+    if any(item not in SUPPORTED_GRANT_TYPES for item in grants):
+        return None
+    if "authorization_code" not in grants:
+        return None
+    return list(dict.fromkeys(grants))
+
+
 def redirect_uri_allowed(uri: str) -> bool:
-    parsed = urlparse(uri)
-    if parsed.fragment:
+    if not uri or uri != uri.strip() or "\\" in uri or any(ch.isspace() for ch in uri):
         return False
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme == "https" and host:
+    parsed = urlparse(uri)
+    if parsed.fragment or parsed.username or parsed.password:
+        return False
+    if parsed.scheme not in {"https", "http"}:
+        return False
+    host = parsed.hostname or ""
+    raw_host = parsed.netloc.rsplit("@", 1)[-1]
+    if raw_host.startswith("["):
+        raw_host = raw_host[1:].split("]", 1)[0]
+    else:
+        raw_host = raw_host.split(":", 1)[0]
+    if not host or raw_host != raw_host.lower():
+        return False
+    if parsed.scheme == "https" and parsed.port == 443:
+        return False
+    if parsed.scheme == "http" and parsed.port == 80:
+        return False
+    path = parsed.path or ""
+    if any(part in {".", ".."} for part in path.split("/")):
+        return False
+    if parsed.scheme == "https":
         return True
-    if parsed.scheme == "http" and host in {"localhost", "127.0.0.1", "::1"}:
-        return True
-    return False
+    return host in LOOPBACK_HOSTS
+
+
+def registrable_domain(host: str) -> str:
+    value = (host or "").lower().rstrip(".")
+    if not value:
+        return ""
+    if value in LOOPBACK_HOSTS:
+        return value
+    try:
+        ipaddress.ip_address(value)
+        return value
+    except ValueError:
+        pass
+    parts = [part for part in value.split(".") if part]
+    if len(parts) < 2:
+        return value
+    last_two = ".".join(parts[-2:])
+    if last_two in MULTI_PART_SUFFIXES and len(parts) >= 3:
+        return ".".join(parts[-3:])
+    return last_two
+
+
+def redirect_registrable_domain(uri: str) -> str:
+    return registrable_domain(urlparse(uri).hostname or "")
 
 
 def normalize_scope(scope: str | None) -> str:
@@ -144,3 +228,10 @@ def client_public_dict(client: OAuthClient) -> dict[str, Any]:
 
 def expiry(seconds: int):
     return utcnow() + timedelta(seconds=seconds)
+
+
+def client_allows_grant(client: OAuthClient, grant_type: str) -> bool:
+    grants = parse_grant_types(client.grant_types)
+    if not grants:
+        grants = list(SUPPORTED_GRANT_TYPES)
+    return grant_type in grants

@@ -17,10 +17,14 @@ from conauth.db import init_db
 from conauth.mcp.manager import McpManager
 from conauth.mcp.routes import router as mcp_router
 from conauth.oauth.cimd import reset_cimd_limiter
+from conauth.oauth.routes import expire_unused_clients
 from conauth.oauth.routes import router as oauth_router
-from conauth.ratelimit import LoginGuard
+from conauth.ratelimit import DualWindowLimiter, LoginGuard
 from conauth.settings import Settings, get_settings
 from conauth.web.admin import router as admin_router
+from conauth.web.csrf import attach_csrf_cookie, ensure_csrf_token
+from conauth.web.headers import apply_security_headers
+from conauth.web.session import is_admin_authenticated
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("conauth")
@@ -38,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        expire_unused_clients(settings)
         await manager.start()
         yield
         await manager.stop()
@@ -55,6 +60,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lockout_seconds=settings.login_lockout_seconds,
         delay_base=settings.login_delay_base,
     )
+    app.state.dcr_limiter = DualWindowLimiter(
+        ip_limit=settings.dcr_ip_limit,
+        global_limit=settings.dcr_global_limit,
+        window_seconds=settings.dcr_window_seconds,
+    )
+
+    @app.middleware("http")
+    async def security_middleware(request: Request, call_next):
+        ensure_csrf_token(request)
+        response = await call_next(request)
+        attach_csrf_cookie(request, response, settings)
+        apply_security_headers(request, response)
+        return response
 
     static_dir = WEB_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
@@ -66,14 +84,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
-        servers = [
-            {"id": server_id, "endpoint": f"{settings.public_url}/mcp/{server_id}"}
-            for server_id in manager.config.mcp_servers
-        ]
+        authenticated = is_admin_authenticated(request)
+        servers = []
+        if authenticated:
+            servers = [
+                {"id": server_id, "endpoint": f"{settings.public_url}/mcp/{server_id}"}
+                for server_id in manager.config.mcp_servers
+            ]
         return templates.TemplateResponse(
             request,
             "index.html",
-            {"title": "ConAuth", "servers": servers, "public_url": settings.public_url},
+            {
+                "title": "ConAuth",
+                "servers": servers,
+                "public_url": settings.public_url,
+                "authenticated": authenticated,
+                "csrf_token": ensure_csrf_token(request),
+            },
         )
 
     app.include_router(oauth_router)

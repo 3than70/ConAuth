@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 
 from conauth.db import CimdCache, OAuthClient, utcnow
-from conauth.oauth.helpers import parse_redirect_uris, redirect_uri_allowed
+from conauth.oauth.helpers import normalize_grant_types, parse_redirect_uris, redirect_uri_allowed
 from conauth.ratelimit import FetchLimiter
 from conauth.settings import Settings
 
@@ -155,18 +155,23 @@ def _parse_document(client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise CimdError("CIMD document must include redirect_uris")
     for uri in redirect_uris:
         if not isinstance(uri, str) or not redirect_uri_allowed(uri):
-            raise CimdError(f"CIMD redirect_uri is not allowed: {uri}")
+            raise CimdError("CIMD redirect_uri is not allowed")
     method = payload.get("token_endpoint_auth_method") or "none"
-    if method not in {"none", "private_key_jwt"}:
+    if method == "private_key_jwt":
+        raise CimdError("CIMD private_key_jwt is not supported")
+    if method != "none":
         raise CimdError("CIMD clients cannot use shared-secret authentication")
     if payload.get("client_secret"):
         raise CimdError("CIMD documents must not include client_secret")
+    grant_types = normalize_grant_types(payload.get("grant_types"))
+    if grant_types is None:
+        raise CimdError("CIMD grant_types are not supported")
     return {
         "client_id": client_id,
         "client_name": str(payload.get("client_name") or urlparse(client_id).hostname or "CIMD client"),
         "redirect_uris": [str(uri) for uri in redirect_uris],
         "token_endpoint_auth_method": "none",
-        "grant_types": payload.get("grant_types") or ["authorization_code", "refresh_token"],
+        "grant_types": grant_types,
     }
 
 
@@ -378,6 +383,9 @@ async def resolve_client(session: Session, client_id: str, settings: Settings) -
             expires = expires.replace(tzinfo=now.tzinfo)
         if expires > now:
             document = json.loads(cache.document)
+        else:
+            session.delete(cache)
+            cache = None
     if document is None:
         document = await fetch_cimd(client_id, settings)
         cache_row = cache or CimdCache(client_id=client_id, document="{}", expires_at=now)
@@ -389,8 +397,8 @@ async def resolve_client(session: Session, client_id: str, settings: Settings) -
     client = existing or OAuthClient(client_id=client_id)
     client.client_name = document["client_name"]
     client.redirect_uris = json.dumps(document["redirect_uris"])
-    client.token_endpoint_auth_method = "none"
-    client.grant_types = json.dumps(document.get("grant_types") or ["authorization_code"])
+    client.token_endpoint_auth_method = document["token_endpoint_auth_method"]
+    client.grant_types = json.dumps(document.get("grant_types") or ["authorization_code", "refresh_token"])
     client.registration_type = "cimd"
     client.client_secret_hash = None
     session.merge(client)

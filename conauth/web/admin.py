@@ -8,6 +8,8 @@ from sqlalchemy import select
 
 from conauth.db import AccessToken, AuditEvent, OAuthClient, RefreshToken, session_scope, utcnow
 from conauth.oauth.helpers import client_public_dict
+from conauth.oauth.routes import expire_unused_clients, revoke_refresh_family
+from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, validate_browser_post
 from conauth.web.session import is_admin_authenticated
 
 router = APIRouter()
@@ -20,7 +22,12 @@ def _require_admin(request: Request) -> HTMLResponse | None:
     return templates.TemplateResponse(
         request,
         "login.html",
-        {"title": "Admin sign in", "next": "/admin", "error": None},
+        {
+            "title": "Admin sign in",
+            "next": "/admin",
+            "error": None,
+            "csrf_token": ensure_csrf_token(request),
+        },
     )
 
 
@@ -29,6 +36,7 @@ async def admin_home(request: Request) -> HTMLResponse:
     denied = _require_admin(request)
     if denied:
         return denied
+    expire_unused_clients(request.app.state.settings)
     manager = request.app.state.manager
     for server_id in list(manager.upstreams):
         await manager.refresh_tools(server_id)
@@ -87,6 +95,7 @@ async def admin_home(request: Request) -> HTMLResponse:
             "sessions": sessions,
             "audit": audit,
             "public_url": settings.public_url,
+            "csrf_token": ensure_csrf_token(request),
         },
     )
 
@@ -96,6 +105,8 @@ async def revoke_client(request: Request) -> RedirectResponse:
     if not is_admin_authenticated(request):
         return RedirectResponse("/admin", status_code=303)
     form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return RedirectResponse("/admin", status_code=303)
     client_id = str(form.get("client_id") or "")
     now = utcnow()
     with session_scope() as session:
@@ -113,18 +124,13 @@ async def revoke_client(request: Request) -> RedirectResponse:
 async def revoke_session(request: Request, token_hash: str) -> RedirectResponse:
     if not is_admin_authenticated(request):
         return RedirectResponse("/admin", status_code=303)
+    form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return RedirectResponse("/admin", status_code=303)
     now = utcnow()
     with session_scope() as session:
         token = session.get(AccessToken, token_hash)
         if token:
             token.revoked_at = now
-            if token.refresh_family:
-                for row in session.scalars(
-                    select(RefreshToken).where(RefreshToken.family_id == token.refresh_family)
-                ):
-                    row.revoked_at = now
-                for row in session.scalars(
-                    select(AccessToken).where(AccessToken.refresh_family == token.refresh_family)
-                ):
-                    row.revoked_at = now
+            revoke_refresh_family(session, token.refresh_family, now)
     return RedirectResponse("/admin", status_code=303)

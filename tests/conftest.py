@@ -24,6 +24,9 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
                 "  demo:",
                 f"    command: {sys.executable}",
                 '    args: ["-m", "conauth.demo_mcp"]',
+                "  other:",
+                f"    command: {sys.executable}",
+                '    args: ["-m", "conauth.demo_mcp"]',
             ]
         ),
         encoding="utf-8",

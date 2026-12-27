@@ -10,6 +10,7 @@ import httpx
 
 from conauth.config import McpServerConfig
 from conauth.mcp.protocol import parse_sse_json
+from conauth.redact import redact_text
 
 logger = logging.getLogger("conauth.http")
 
@@ -28,7 +29,7 @@ class HttpUpstream:
         self._next_id = 1
 
     async def start(self) -> None:
-        self._client = httpx.AsyncClient(timeout=30.0)
+        self._client = httpx.AsyncClient(timeout=30.0, follow_redirects=False)
         try:
             await self._initialize()
             listed = await self.request("tools/list", {})
@@ -37,8 +38,8 @@ class HttpUpstream:
             self.last_error = ""
         except Exception as exc:  # noqa: BLE001
             self.status = "error"
-            self.last_error = str(exc)
-            logger.warning("HTTP MCP %s failed to start: %s", self.server_id, exc)
+            self.last_error = "upstream failed to start"
+            logger.warning("HTTP MCP %s failed to start: %s", self.server_id, redact_text(str(exc)))
 
     async def stop(self) -> None:
         if self._client:
@@ -104,8 +105,17 @@ class HttpUpstream:
             self._session_id = session_id
         if response.status_code == 202:
             return None
+        if 300 <= response.status_code < 400:
+            logger.warning("HTTP MCP %s refused redirect status %s", self.server_id, response.status_code)
+            raise RuntimeError("upstream request failed")
         if response.status_code >= 400:
-            raise RuntimeError(f"upstream HTTP {response.status_code}: {response.text[:300]}")
+            logger.warning(
+                "HTTP MCP %s upstream HTTP %s: %s",
+                self.server_id,
+                response.status_code,
+                redact_text(response.text),
+            )
+            raise RuntimeError("upstream request failed")
         content_type = response.headers.get("content-type", "")
         if "text/event-stream" in content_type:
             messages = parse_sse_json(response.text)
@@ -124,5 +134,6 @@ class HttpUpstream:
         if isinstance(data, dict):
             return data
         if expect_response:
-            raise RuntimeError(f"unexpected upstream payload: {json.dumps(data)[:200]}")
+            logger.warning("HTTP MCP %s unexpected payload: %s", self.server_id, redact_text(json.dumps(data)))
+            raise RuntimeError("upstream request failed")
         return None

@@ -109,3 +109,20 @@ class FetchLimiter:
 
     def reset(self) -> None:
         self.window.clear()
+
+
+class DualWindowLimiter:
+    def __init__(self, ip_limit: int, global_limit: int, window_seconds: int) -> None:
+        self.ip_limit = ip_limit
+        self.global_limit = global_limit
+        self.window_seconds = window_seconds
+        self.window = SlidingWindow()
+
+    def allow(self, ip: str) -> bool:
+        if self.window.count(f"ip:{ip}", self.window_seconds) >= self.ip_limit:
+            return False
+        if self.window.count("global", self.window_seconds) >= self.global_limit:
+            return False
+        self.window.hit(f"ip:{ip}", self.window_seconds)
+        self.window.hit("global", self.window_seconds)
+        return True

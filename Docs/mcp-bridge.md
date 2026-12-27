@@ -17,7 +17,9 @@ mcp_servers:
       Authorization: "Bearer ${UPSTREAM_TOKEN}"
 ```
 
-If `transport` is omitted, `command` means stdio and `url` means HTTP. `${VAR}` in `env` and `headers` is expanded from the ConAuth process environment.
+If `transport` is omitted, `command` means stdio and `url` means HTTP. `${VAR}` in `env` and `headers` is expanded from the ConAuth process environment. A missing variable fails config load. `CONAUTH_ADMIN_PASSWORD`, `CONAUTH_SECRET_KEY`, `CONAUTH_STATIC_TOKEN`, `CONAUTH_DATABASE_URL`, and `POSTGRES_PASSWORD` are not expanded unless `CONAUTH_ALLOW_SECRET_EXPANSION=true`.
+
+HTTP upstream URLs must be HTTPS, or HTTP on loopback (`localhost`, `127.0.0.1`, `::1`). Userinfo, fragments, and backslashes are rejected.
 
 The alias `servers:` is accepted in place of `mcp_servers:`.
 
@@ -31,6 +33,7 @@ The alias `servers:` is accepted in place of `mcp_servers:`.
 - On start it sends `initialize`, `notifications/initialized`, and `tools/list`.
 - If the process exits, the supervisor restarts it with backoff from 0.5s to 8s.
 - JSON-RPC ids from HTTP clients are rewritten to upstream ids, then restored on the response.
+- Child stderr is redacted and logged at debug. It is not copied into client errors or admin `last_error`.
 
 Configured MCP commands are part of the trusted computing base. Environment filtering and the extra isolation above reduce accidental secret inheritance. They do not make an untrusted third-party server safe.
 
@@ -38,7 +41,7 @@ The bundled demo server is `python3 -m conauth.demo_mcp`. Tools: `echo`, `add`, 
 
 ## HTTP upstream
 
-`conauth/mcp/http.py` posts JSON-RPC to the configured URL with `Accept: application/json, text/event-stream`. It stores the upstream `Mcp-Session-Id` and can parse JSON or SSE responses. Caller OAuth tokens are not forwarded. Upstream auth belongs in `headers`.
+`conauth/mcp/http.py` posts JSON-RPC to the configured URL with `Accept: application/json, text/event-stream`. It stores the upstream `Mcp-Session-Id` and can parse JSON or SSE responses. Caller OAuth tokens are not forwarded. Upstream auth belongs in `headers`. Redirects are not followed. Upstream HTTP error bodies stay in server logs after redaction; clients receive a generic failure.
 
 If the upstream is down at startup, the server stays in `error` until a later request or admin refresh succeeds.
 
@@ -50,11 +53,15 @@ If the upstream is down at startup, the server stays in `error` until a later re
 - If `Accept` includes `application/json`, the response is JSON. If the client accepts only `text/event-stream`, the response is SSE.
 - Notifications with no JSON-RPC request return `202`.
 - `GET` with `Accept: text/event-stream` opens a keepalive SSE stream. It does not replay missed events.
-- `DELETE` closes the ConAuth session.
+- `DELETE` closes the ConAuth session when the caller matches the session binding.
 
-`initialize` returns `Mcp-Session-Id`. Later requests without that header get `400`. An unknown or closed session gets `404`.
+`initialize` returns `Mcp-Session-Id`. The session is bound to the creating client id and token hash. Later requests without that header get `400`. An unknown, closed, idle, or mismatched session gets `404`. Idle sessions expire after `CONAUTH_MCP_SESSION_IDLE_SECONDS` (default 1800).
+
+The bridge forwards only `initialize`, `notifications/initialized`, `notifications/cancelled`, `ping`, `tools/list`, and `tools/call`. Other methods return JSON-RPC method-not-found.
 
 Supported initialize protocol versions in `conauth/mcp/protocol.py`: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The bridge forwards the client method to the upstream; it does not rewrite the upstream initialize result except to restore the client JSON-RPC id.
+
+A token must be issued for that exact `/mcp/{server_id}` resource.
 
 ## Limits
 
@@ -62,4 +69,4 @@ Supported initialize protocol versions in `conauth/mcp/protocol.py`: `2025-11-25
 - GET SSE is a keepalive, not a resumable event log.
 - One stdio process is shared by all clients of that server id.
 - The default Docker image runs ConAuth as non-root `conauth`, so stdio children usually share that uid. Full OS-user isolation needs a runtime that can drop privileges. Landlock is best-effort and is skipped when the kernel does not support it.
-- The bridge does not implement MCP resources, prompts, or sampling beyond forwarding whatever the upstream returns for the requested method.
+- The bridge does not implement MCP resources, prompts, or sampling. Those methods are rejected.

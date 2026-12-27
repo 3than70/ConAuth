@@ -51,19 +51,6 @@ def test_full_authorization_code_pkce_refresh_and_revoke(client: TestClient) -> 
     assert payload["refresh_token"]
     assert "offline_access" in payload["scope"]
 
-    reused = client.post(
-        "/token",
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "client_id": registered["client_id"],
-            "code_verifier": verifier,
-            "resource": "http://testserver/mcp/demo",
-        },
-    )
-    assert reused.status_code == 400
-
     refreshed = client.post(
         "/token",
         data={
@@ -87,6 +74,19 @@ def test_full_authorization_code_pkce_refresh_and_revoke(client: TestClient) -> 
         },
     )
     assert reuse_refresh.status_code == 400
+
+    reused = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": registered["client_id"],
+            "code_verifier": verifier,
+            "resource": "http://testserver/mcp/demo",
+        },
+    )
+    assert reused.status_code == 400
 
     revoke = client.post("/revoke", data={"token": rotated["refresh_token"]})
     assert revoke.status_code == 200
