@@ -1,8 +1,9 @@
 # Status
 
-Branch: `cursor/conauth-v1-70b3`  
+Main now contains ConAuth v1 and `Docs/`.  
 Pull request: https://github.com/Than70/Conauth/pull/1  
-State: open, not merged
+State: merged  
+Merge commit: `4237c6463309135f71563d1f5161c2599d1f7d62c4ae44e35a05e09b2e0ac69d`
 
 ## What was built
 
@@ -26,13 +27,11 @@ Local:
 - Live smoke covered discovery, 401 `WWW-Authenticate`, OAuth login/consent, stdio `tools/call`, and refresh
 - Browser checks covered landing, login, admin, discovery JSON, and mobile layout
 
-CI on commit `688b8e7` (Docs/ and `.gitignore`):
+CI on the merged branch, including commit `688b8e7`:
 
 - ruff passed
 - pytest 18 passed
 - Docker image `conauth:ci` built
-
-The previous green run was `8fc3010`, before the documentation commit.
 
 ## Known limits
 
@@ -46,7 +45,6 @@ The previous green run was `8fc3010`, before the documentation commit.
 
 ## Next steps
 
-- Review and merge only after a human decides to land PR #1
 - Put ConAuth behind HTTPS before connecting Claude, ChatGPT, Gemini, or Grok
 - Replace the demo server in `conauth.yaml` with the real stdio or HTTP MCP servers
 - Keep this folder aligned with the code whenever behavior changes
