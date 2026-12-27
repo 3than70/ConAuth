@@ -57,11 +57,13 @@ Tokens and authorization codes are stored as SHA-256 hashes.
 | Path | Role |
 | --- | --- |
 | `conauth/app.py` | App factory, `/`, `/health` |
-| `conauth/settings.py` | Environment settings |
+| `conauth/settings.py` | Environment settings and startup secret checks |
 | `conauth/config.py` | `conauth.yaml` loader |
+| `conauth/ratelimit.py` | Login rate limit, lockout, and CIMD fetch limit |
 | `conauth/oauth/` | Authorization server |
 | `conauth/mcp/` | Bridge and Streamable HTTP |
 | `conauth/web/` | Templates, CSS, admin routes, signed cookie |
 | `conauth/demo_mcp.py` | Bundled stdio demo server (`echo`, `add`, `ping`) |
-| `tests/` | Discovery, OAuth, CIMD, stdio, HTTP, admin |
+| `scripts/generate-env.sh` | Writes unique admin password and secret key into `.env` |
+| `tests/` | Discovery, OAuth, CIMD, stdio, HTTP, admin, security |
 | `.github/workflows/ci.yml` | SHA-256 checkout, ruff, pytest, Docker build |
