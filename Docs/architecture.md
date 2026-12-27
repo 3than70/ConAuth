@@ -19,7 +19,7 @@ SQLite or PostgreSQL         conauth/db.py
 
 ## Startup
 
-`conauth.app.create_app()` loads settings from the environment, opens the database, reads `conauth.yaml`, and starts every configured upstream during the FastAPI lifespan. `python -m conauth` runs uvicorn with that factory.
+`conauth.app.create_app()` loads settings from the environment, opens the database, reads `conauth.yaml`, and starts every configured upstream during the FastAPI lifespan. `python -m conauth` runs uvicorn with that factory. Startup fails closed if `CONAUTH_ADMIN_PASSWORD` or `CONAUTH_SECRET_KEY` is missing, default, or too short.
 
 Config lookup order in `conauth/settings.py`:
 
@@ -31,7 +31,7 @@ Config lookup order in `conauth/settings.py`:
 
 1. Client `POST /mcp/{server_id}` with `Authorization: Bearer ...`.
 2. Origin check. Missing `Origin` is allowed. A present Origin must match the public URL, a built-in AI client origin, or `CONAUTH_ALLOWED_ORIGINS`.
-3. Token check. Optional `CONAUTH_STATIC_TOKEN`, otherwise a hashed access token whose resource matches the MCP URL, the public URL, or `{public_url}/mcp`.
+3. Token check. Optional `CONAUTH_STATIC_TOKEN` bound to named servers, otherwise a hashed access token whose resource matches the MCP URL, the public URL, or `{public_url}/mcp`.
 4. Session check. `initialize` creates an `Mcp-Session-Id`. Later requests must send that header.
 5. `McpManager.forward()` sends the JSON-RPC method to the stdio process or HTTP upstream.
 6. `tools/list` and `tools/call` write an audit row: time, client, server, tool, latency, status. Arguments are not stored.

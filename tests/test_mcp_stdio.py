@@ -42,13 +42,13 @@ def _initialize(client: TestClient, token: str) -> str:
 
 
 def test_static_token_stdio_tool_call(client: TestClient) -> None:
-    session_id = _initialize(client, "static-test-token")
+    session_id = _initialize(client, "static-test-token-please-do-not-use")
     listed = client.post(
         "/mcp/demo",
         json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
         headers={
             **MCP_HEADERS,
-            "Authorization": "Bearer static-test-token",
+            "Authorization": "Bearer static-test-token-please-do-not-use",
             "Mcp-Session-Id": session_id,
         },
     )
@@ -66,7 +66,7 @@ def test_static_token_stdio_tool_call(client: TestClient) -> None:
         },
         headers={
             **MCP_HEADERS,
-            "Authorization": "Bearer static-test-token",
+            "Authorization": "Bearer static-test-token-please-do-not-use",
             "Mcp-Session-Id": session_id,
         },
     )
@@ -124,7 +124,7 @@ def test_sse_response_when_json_not_accepted(client: TestClient) -> None:
             },
         },
         headers={
-            "Authorization": "Bearer static-test-token",
+            "Authorization": "Bearer static-test-token-please-do-not-use",
             "Accept": "text/event-stream",
             "Content-Type": "application/json",
         },

@@ -28,7 +28,7 @@ git clone https://github.com/Than70/Conauth.git
 cd Conauth
 cp .env.example .env
 cp conauth.example.yaml conauth.yaml
-# Edit .env: set CONAUTH_ADMIN_PASSWORD and CONAUTH_SECRET_KEY
+./scripts/generate-env.sh
 docker compose up -d
 ```
 
@@ -73,7 +73,7 @@ mcp_servers:
 
 Each server is exposed at `POST /mcp/{server_id}` using MCP Streamable HTTP (JSON-RPC 2.0, with optional `text/event-stream` responses).
 
-stdio processes are supervised: ConAuth starts them, restarts them after a crash, and gives each subprocess a reduced environment (`PATH`, locale, and the `env` map from config). Host secrets are not inherited unless you list them.
+stdio processes are supervised: ConAuth starts them, restarts them after a crash, and gives each subprocess a reduced environment (`PATH`, locale, an isolated `HOME`, and the `env` map from config). Host secrets and the ConAuth user's home directory are not inherited unless you list them. Configured MCP commands are part of the trusted computing base.
 
 HTTP upstreams are proxied. The caller's OAuth token is never forwarded. Configure upstream credentials in `headers` if the upstream needs them.
 
@@ -114,11 +114,11 @@ The server must be reachable over public HTTPS.
 
 - **OAuth 2.1 authorization server** built in. Authorization Code with mandatory PKCE `S256`. Tokens are audience-bound with Resource Indicators (RFC 8707).
 - **Discovery:** RFC 9728 protected resource metadata and RFC 8414 authorization server metadata. Unauthenticated MCP calls return `401` with `WWW-Authenticate: Bearer resource_metadata="..."`.
-- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. CIMD fetches are HTTPS-only in production, with SSRF checks that reject private addresses.
+- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. CIMD fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges.
 - **Refresh tokens** are issued for `offline_access`, rotated on use, and revoked as a family if a rotated token is reused.
 - **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009.
-- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. Redirect URIs must be exact matches and must be HTTPS or localhost.
-- **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty in production unless you need it.
+- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. The process will not start with a missing, default, or short password or cookie signing key. Login is rate-limited. Redirect URIs must be exact matches and must be HTTPS or localhost.
+- **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty. HTTPS deployments refuse it unless break-glass is set, and a configured token must name the MCP servers it can access.
 - **No token passthrough.** ConAuth validates the caller token, then talks to the upstream MCP server with its own process or configured headers.
 - **Audit log** records timestamp, client, server, tool, latency, and status. Tool arguments and secrets are not stored.
 - **Origin checks** on MCP endpoints reject unexpected browser Origins (DNS rebinding). Requests without an Origin header are allowed so cloud MCP clients can connect.

@@ -25,7 +25,10 @@ def verify_secret(secret: str, hashed: str) -> bool:
 
 
 def constant_time_equals(left: str, right: str) -> bool:
-    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+    """Compare secrets without leaking length through hmac.compare_digest."""
+    left_digest = hashlib.sha256(left.encode("utf-8")).digest()
+    right_digest = hashlib.sha256(right.encode("utf-8")).digest()
+    return hmac.compare_digest(left_digest, right_digest)
 
 
 def pkce_s256(verifier: str) -> str:

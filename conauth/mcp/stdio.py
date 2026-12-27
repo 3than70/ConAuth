@@ -6,20 +6,133 @@ import asyncio
 import json
 import logging
 import os
+import pwd
+import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from conauth.config import McpServerConfig
 
 logger = logging.getLogger("conauth.stdio")
 
-SAFE_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "HOME", "USER", "TMPDIR")
+SAFE_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+MCP_USER_NAMES = ("conauth-mcp", "nobody")
 
 
-def isolated_env(extra: dict[str, str]) -> dict[str, str]:
+def isolated_workdir(server_id: str) -> Path:
+    root = Path(tempfile.gettempdir()) / "conauth-mcp" / server_id
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    return root
+
+
+def isolated_env(extra: dict[str, str], home: str) -> dict[str, str]:
     env = {key: os.environ[key] for key in SAFE_ENV_KEYS if key in os.environ}
+    env.setdefault("PATH", "/usr/bin:/bin")
+    env["HOME"] = home
+    env["TMPDIR"] = home
+    env["USER"] = "mcp"
+    env["LOGNAME"] = "mcp"
+    pythonpath = [entry for entry in sys.path if entry]
+    if pythonpath:
+        env["PYTHONPATH"] = os.pathsep.join(pythonpath)
     env.update(extra)
     env.setdefault("PYTHONUNBUFFERED", "1")
     return env
+
+
+def _mcp_ids() -> tuple[int, int] | None:
+    if os.geteuid() != 0:
+        return None
+    for name in MCP_USER_NAMES:
+        try:
+            entry = pwd.getpwnam(name)
+        except KeyError:
+            continue
+        if entry.pw_uid != 0:
+            return entry.pw_uid, entry.pw_gid
+    return None
+
+
+def _landlock_restrict(writable: list[str]) -> None:
+    """Best-effort Linux landlock: allow system runtime paths and the child workdir."""
+    if sys.platform != "linux":
+        return
+    try:
+        import ctypes
+        import ctypes.util
+    except ImportError:
+        return
+
+    libc_name = ctypes.util.find_library("c")
+    if not libc_name:
+        return
+    libc = ctypes.CDLL(libc_name, use_errno=True)
+    sys_create = 444
+    sys_add = 445
+    sys_restrict = 446
+    pr_set_no_new_privs = 38
+    libc.prctl(pr_set_no_new_privs, 1, 0, 0, 0)
+
+    class RulesetAttr(ctypes.Structure):
+        _fields_ = [("handled_access_fs", ctypes.c_uint64)]
+
+    class PathBeneathAttr(ctypes.Structure):
+        _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+    read_exec = (1 << 0) | (1 << 2) | (1 << 3)  # execute, read_file, read_dir
+    write_extra = (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 12) | (1 << 13) | (1 << 14)
+    handled = read_exec | write_extra
+    attr = RulesetAttr(handled)
+    ruleset_fd = libc.syscall(sys_create, ctypes.byref(attr), ctypes.sizeof(attr), 0)
+    if ruleset_fd < 0:
+        return
+
+    def add_path(path: str, access: int) -> None:
+        try:
+            fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        except OSError:
+            return
+        try:
+            rule = PathBeneathAttr(access, fd)
+            libc.syscall(sys_add, ruleset_fd, 1, ctypes.byref(rule), 0)
+        finally:
+            os.close(fd)
+
+    read_paths = [
+        "/usr",
+        "/lib",
+        "/lib64",
+        "/bin",
+        "/sbin",
+        "/etc",
+        "/opt",
+        "/proc",
+        "/dev",
+        "/sys",
+        sys.prefix,
+        sys.base_prefix,
+        sys.exec_prefix,
+        *sys.path,
+    ]
+    for path in read_paths:
+        if os.path.exists(path):
+            add_path(path, read_exec | (1 << 1) if path == "/dev" else read_exec)
+    for path in writable:
+        if path and os.path.exists(path):
+            add_path(path, handled)
+    libc.syscall(sys_restrict, ruleset_fd, 0)
+    os.close(ruleset_fd)
+
+
+def child_preexec(writable: list[str]) -> None:
+    ids = _mcp_ids()
+    if ids is not None:
+        uid, gid = ids
+        os.setgid(gid)
+        os.setuid(uid)
+    _landlock_restrict(writable)
 
 
 class StdioUpstream:
@@ -41,6 +154,7 @@ class StdioUpstream:
         self.server_info: dict[str, Any] = {}
         self.protocol_version = "2025-03-26"
         self._backoff = 0.5
+        self._workdir = isolated_workdir(server_id)
 
     async def start(self) -> None:
         self._stopped.clear()
@@ -98,18 +212,29 @@ class StdioUpstream:
             await asyncio.sleep(self._backoff)
             self._backoff = min(self._backoff * 2, 8)
 
+    def _child_cwd(self) -> str:
+        if self.config.cwd:
+            return self.config.cwd
+        return str(self._workdir)
+
     async def _spawn_and_init(self) -> None:
         await self._kill()
         self.status = "starting"
         assert self.config.command is not None
+        workdir = str(self._workdir)
+        cwd = self._child_cwd()
+        writable = [workdir]
+        if self.config.cwd:
+            writable.append(self.config.cwd)
         self.proc = await asyncio.create_subprocess_exec(
             self.config.command,
             *self.config.args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env=isolated_env(self.config.env),
-            cwd=self.config.cwd,
+            env=isolated_env(self.config.env, workdir),
+            cwd=cwd,
+            preexec_fn=lambda: child_preexec(writable),
         )
         self._reader_task = asyncio.create_task(self._read_loop())
         self._stderr_task = asyncio.create_task(self._stderr_loop())

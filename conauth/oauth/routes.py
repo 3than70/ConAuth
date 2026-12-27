@@ -19,7 +19,7 @@ from conauth.db import (
     session_scope,
     utcnow,
 )
-from conauth.oauth.cimd import CimdError, redirect_registered, resolve_client
+from conauth.oauth.cimd import CimdError, is_cimd_client_id, redirect_registered, resolve_client, validate_client_id_url
 from conauth.oauth.helpers import (
     DEFAULT_SCOPES,
     authenticate_client,
@@ -174,6 +174,11 @@ async def _validate_authorize(request: Request, params: dict[str, str]) -> tuple
     resource = params["resource"] or resource_url(settings)
     params["resource"] = normalize_resource(resource)
     params["scope"] = normalize_scope(params["scope"])
+    if is_cimd_client_id(params["client_id"]):
+        try:
+            validate_client_id_url(params["client_id"], settings)
+        except CimdError as exc:
+            return None, str(exc)
     with session_scope() as session:
         try:
             client = await resolve_client(session, params["client_id"], settings)
@@ -343,6 +348,20 @@ async def token(request: Request) -> JSONResponse:
     grant_type = str(form.get("grant_type") or "")
     client_id, client_secret = _client_credentials(request, form)
     resource = normalize_resource(str(form.get("resource") or resource_url(settings)))
+    if grant_type not in {"authorization_code", "refresh_token"}:
+        return _oauth_error("unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
+    if not client_id:
+        return _oauth_error("invalid_client", "client_id is required", 401)
+    if grant_type == "authorization_code":
+        if not str(form.get("code") or "") or not str(form.get("code_verifier") or ""):
+            return _oauth_error("invalid_request", "code and code_verifier are required")
+    if grant_type == "refresh_token" and not str(form.get("refresh_token") or ""):
+        return _oauth_error("invalid_request", "refresh_token is required")
+    if is_cimd_client_id(client_id):
+        try:
+            validate_client_id_url(client_id, settings)
+        except CimdError as exc:
+            return _oauth_error("invalid_client", str(exc), 401)
 
     with session_scope() as session:
         try:
@@ -475,24 +494,56 @@ async def revoke(request: Request) -> JSONResponse:
     return JSONResponse({}, status_code=200)
 
 
+def _client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
 @router.post("/login", response_model=None)
 async def login(
     request: Request,
     password: str = Form(...),
     next: str = Form("/admin"),
 ) -> RedirectResponse | HTMLResponse:
+    import asyncio
+
     from conauth.crypto import constant_time_equals
     from conauth.web.session import set_admin_cookie
 
     settings = _settings(request)
     templates = request.app.state.templates
-    if not constant_time_equals(password, settings.admin_password):
-        return templates.TemplateResponse(
+    guard = request.app.state.login_guard
+    ip = _client_ip(request)
+    retry_after = guard.retry_after(ip)
+    if retry_after is not None:
+        response = templates.TemplateResponse(
             request,
             "login.html",
-            {"title": "Sign in to ConAuth", "next": next, "error": "Invalid password"},
-            status_code=401,
+            {"title": "Sign in to ConAuth", "next": next, "error": "Too many login attempts"},
+            status_code=429,
         )
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+    guard.record_attempt(ip)
+    delay = guard.failure_delay(ip)
+    if delay:
+        await asyncio.sleep(delay)
+    if not constant_time_equals(password, settings.admin_password):
+        guard.record_failure(ip)
+        locked = guard.lockout_retry_after(ip)
+        status = 429 if locked is not None else 401
+        error = "Too many login attempts" if locked is not None else "Invalid password"
+        response = templates.TemplateResponse(
+            request,
+            "login.html",
+            {"title": "Sign in to ConAuth", "next": next, "error": error},
+            status_code=status,
+        )
+        if locked is not None:
+            response.headers["Retry-After"] = str(locked)
+        return response
+    guard.record_success(ip)
     target = next if next.startswith("/") else "/admin"
     response = RedirectResponse(target, status_code=303)
     set_admin_cookie(response, settings)
