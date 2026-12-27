@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from fastapi import Request
 from fastapi.responses import Response
 
@@ -15,6 +17,18 @@ CSP = (
     "form-action 'self'"
 )
 
+
+def consent_csp(redirect_uri: str) -> str:
+    """Allow the consent form to redirect to the validated client callback origin.
+
+    Chrome applies form-action to the redirect that follows POST /authorize.
+    """
+    parsed = urlparse(redirect_uri)
+    if parsed.scheme and parsed.netloc:
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        return CSP.replace("form-action 'self'", f"form-action 'self' {origin}")
+    return CSP
+
 HTML_PREFIXES = ("/", "/login", "/authorize", "/admin", "/logout")
 
 
@@ -23,7 +37,7 @@ def apply_security_headers(request: Request, response: Response) -> None:
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     if _needs_frame_protection(path, response):
-        response.headers["Content-Security-Policy"] = CSP
+        response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers["X-Frame-Options"] = "DENY"
 
 

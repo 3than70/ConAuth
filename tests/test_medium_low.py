@@ -98,6 +98,91 @@ def test_login_csrf_and_next_from_authorize(client: TestClient) -> None:
     assert open_redirect.headers["location"] == "/admin"
 
 
+def test_login_accepts_chrome_opaque_origin(client: TestClient) -> None:
+    token = csrf_token(client)
+    chrome_headers = {"Origin": "null"}
+    wrong = client.post(
+        "/login",
+        data={"password": "wrong-password", "next": "/admin", "csrf_token": token},
+        headers=chrome_headers,
+        follow_redirects=False,
+    )
+    assert wrong.status_code == 401
+    assert "Invalid password" in wrong.text
+    logged_in = client.post(
+        "/login",
+        data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": token},
+        headers=chrome_headers,
+        follow_redirects=False,
+    )
+    assert logged_in.status_code == 303
+    dashboard = client.get("/admin")
+    assert dashboard.status_code == 200
+    assert "ConAuth admin" in dashboard.text
+    registered = register_client(client)
+    _verifier, challenge = pkce_pair()
+    consent = client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": registered["client_id"],
+            "redirect_uri": "http://127.0.0.1:9876/callback",
+            "state": "xyz",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "scope": "mcp:tools",
+            "resource": "http://testserver/mcp/demo",
+        },
+    )
+    assert consent.status_code == 200
+    approved = client.post(
+        "/authorize",
+        data={
+            "response_type": "code",
+            "client_id": registered["client_id"],
+            "redirect_uri": "http://127.0.0.1:9876/callback",
+            "state": "xyz",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "scope": "mcp:tools",
+            "resource": "http://testserver/mcp/demo",
+            "decision": "approve",
+            "csrf_token": csrf_token(client),
+        },
+        headers=chrome_headers,
+        follow_redirects=False,
+    )
+    assert approved.status_code == 303
+    assert "code=" in approved.headers["location"]
+    logged_out = client.post(
+        "/logout",
+        data={"csrf_token": csrf_token(client)},
+        headers=chrome_headers,
+        follow_redirects=False,
+    )
+    assert logged_out.status_code == 303
+    omitted = client.post(
+        "/login",
+        data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": csrf_token(client)},
+        follow_redirects=False,
+    )
+    assert omitted.status_code == 303
+    foreign = client.post(
+        "/login",
+        data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": csrf_token(client)},
+        headers={"Origin": "https://evil.example"},
+        follow_redirects=False,
+    )
+    assert foreign.status_code == 403
+    cross_site = client.post(
+        "/login",
+        data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": csrf_token(client)},
+        headers={"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+        follow_redirects=False,
+    )
+    assert cross_site.status_code == 403
+
+
 def test_security_headers_and_anonymous_landing(client: TestClient) -> None:
     landing = client.get("/")
     assert landing.status_code == 200
@@ -498,6 +583,11 @@ def test_consent_shows_unverified_domain(client: TestClient) -> None:
     assert page.status_code == 200
     assert "Unverified client" in page.text
     assert "127.0.0.1" in page.text
+    csp = page.headers["content-security-policy"]
+    assert "form-action 'self' http://127.0.0.1:9876" in csp
+    landing = client.get("/")
+    assert "form-action 'self'" in landing.headers["content-security-policy"]
+    assert "127.0.0.1:9876" not in landing.headers["content-security-policy"]
 
 
 class _JwtCimd(BaseHTTPRequestHandler):
