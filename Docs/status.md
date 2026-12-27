@@ -1,11 +1,9 @@
 # Status
 
-This branch contains the Medium and Low security fixes on top of the Critical and High fixes already merged to main.
-
+Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, and the Medium and Low security fixes.  
 Pull request: https://github.com/Than70/ConAuth/pull/5  
-Branch: `cursor/fix-medium-low-security-4039`  
-Base: `main` at `8542b4d`  
-State: open, not merged
+State: merged  
+Merge commit: `ae1f0dc92f19a0930736000d8addeab20656757a567cb1e22473ce19bb09e348`
 
 ## What was built
 
@@ -28,7 +26,7 @@ The Critical and High fixes on main:
 - `CONAUTH_STATIC_TOKEN` is unset by default. HTTPS public URLs refuse it unless `CONAUTH_STATIC_TOKEN_BREAK_GLASS=true`. When set, `CONAUTH_STATIC_TOKEN_SERVERS` must name allowed MCP servers. Use is audited as `static_token`. The token value is not logged.
 - stdio children get a reduced environment, an isolated `HOME`/`TMPDIR`/working directory, best-effort Linux landlock, and a privilege drop to `conauth-mcp` or `nobody` when the parent is root. Configured MCP commands remain part of the trusted computing base.
 
-The Medium and Low fixes on this branch:
+The Medium and Low fixes on main:
 
 - Cookie-authenticated POSTs require a CSRF token and an Origin or Referer that matches `CONAUTH_PUBLIC_URL`. Login, consent, and admin send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 - Login `next` accepts only `/admin` or a local `/authorize?...` path. After login from authorize, the browser returns to that authorize URL.
@@ -51,10 +49,16 @@ The Medium and Low fixes on this branch:
 
 ## Verification
 
-Local, on this branch:
+Local, on this documentation change against current main:
 
 - `ruff check conauth tests` passed
 - `pytest -q` reported 61 passed
+
+CI on the merged security branch, merge commit `ae1f0dc`:
+
+- ruff passed
+- pytest 61 passed
+- Docker image `conauth:ci` built
 
 ## Known limits
 
