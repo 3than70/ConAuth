@@ -7,12 +7,22 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
 
+ORIGIN = {"Origin": "http://testserver"}
+
 
 def pkce_pair() -> tuple[str, str]:
     verifier = secrets.token_urlsafe(64)
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
+
+
+def csrf_token(client: TestClient) -> str:
+    if not client.cookies.get("conauth_csrf"):
+        client.get("/admin")
+    token = client.cookies.get("conauth_csrf")
+    assert token
+    return token
 
 
 def register_client(client: TestClient, redirect_uri: str = "http://127.0.0.1:9876/callback") -> dict:
@@ -30,13 +40,15 @@ def register_client(client: TestClient, redirect_uri: str = "http://127.0.0.1:98
     return response.json()
 
 
-def login_admin(client: TestClient) -> None:
+def login_admin(client: TestClient, next_path: str = "/admin") -> None:
+    token = csrf_token(client)
     response = client.post(
         "/login",
-        data={"password": "test-admin-password", "next": "/admin"},
+        data={"password": "test-admin-password", "next": next_path, "csrf_token": token},
+        headers=ORIGIN,
         follow_redirects=False,
     )
-    assert response.status_code == 303
+    assert response.status_code == 303, response.text
 
 
 def authorize_code(
@@ -63,6 +75,8 @@ def authorize_code(
     )
     assert consent.status_code == 200
     assert "Approve" in consent.text
+    assert "Unverified client" in consent.text
+    token = csrf_token(client)
     approved = client.post(
         "/authorize",
         data={
@@ -75,7 +89,9 @@ def authorize_code(
             "scope": scope,
             "resource": resource,
             "decision": "approve",
+            "csrf_token": token,
         },
+        headers=ORIGIN,
         follow_redirects=False,
     )
     assert approved.status_code == 303, approved.text

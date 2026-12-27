@@ -32,9 +32,9 @@ cp conauth.example.yaml conauth.yaml
 docker compose up -d
 ```
 
-The demo MCP server is now available at `http://localhost:8080/mcp/demo`. Open `http://localhost:8080/admin` and sign in with the admin password.
+The local quickstart sets `CONAUTH_NON_PRODUCTION=true` and serves HTTP on localhost. The demo MCP server is then available at `http://localhost:8080/mcp/demo`. Open `http://localhost:8080/admin` and sign in with the admin password.
 
-For a public HTTPS hostname, put Caddy (or any reverse proxy) in front. See [Caddyfile.example](Caddyfile.example). Claude requires HTTPS on port 443.
+For a public HTTPS hostname, put Caddy (or any reverse proxy) in front, set `CONAUTH_NON_PRODUCTION=false`, and use an `https://` public URL. See [Caddyfile.example](Caddyfile.example). Claude requires HTTPS on port 443. Do not publish port 8080 without TLS in front.
 
 ### Local Python install
 
@@ -73,11 +73,11 @@ mcp_servers:
 
 Each server is exposed at `POST /mcp/{server_id}` using MCP Streamable HTTP (JSON-RPC 2.0, with optional `text/event-stream` responses).
 
-stdio processes are supervised: ConAuth starts them, restarts them after a crash, and gives each subprocess a reduced environment (`PATH`, locale, an isolated `HOME`, and the `env` map from config). Host secrets and the ConAuth user's home directory are not inherited unless you list them. Configured MCP commands are part of the trusted computing base.
+stdio processes are supervised: ConAuth starts them, restarts them after a crash, and gives each subprocess a reduced environment (`PATH`, locale, an isolated `HOME`, and the `env` map from config). Host secrets and the ConAuth user's home directory are not inherited unless you list them. `${VAR}` expansion fails if the variable is missing. ConAuth secret variables are not expanded unless `CONAUTH_ALLOW_SECRET_EXPANSION=true`. Configured MCP commands are part of the trusted computing base.
 
-HTTP upstreams are proxied. The caller's OAuth token is never forwarded. Configure upstream credentials in `headers` if the upstream needs them.
+HTTP upstreams are proxied. URLs must be HTTPS, or HTTP on loopback. The caller's OAuth token is never forwarded. Configure upstream credentials in `headers` if the upstream needs them.
 
-Environment variables are listed in [.env.example](.env.example). Storage defaults to SQLite. Set `CONAUTH_DATABASE_URL` to a PostgreSQL URL to use Postgres (`docker compose --profile postgres up -d`).
+Environment variables are listed in [.env.example](.env.example). Storage defaults to SQLite. Set `CONAUTH_DATABASE_URL` to a PostgreSQL URL to use Postgres (`docker compose --profile postgres up -d`) with the generated `POSTGRES_PASSWORD`.
 
 ## Connect Claude
 
@@ -101,7 +101,7 @@ Custom MCP servers are available on ChatGPT Business, Enterprise, and Edu.
 4. Complete the ConAuth login and consent screen.
 5. Scan tools, create the plugin, then `@mention` it in a chat.
 
-ChatGPT needs refresh tokens. ConAuth advertises `offline_access` in `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`.
+ChatGPT needs refresh tokens. ConAuth advertises `offline_access` in `/.well-known/oauth-authorization-server`.
 
 ## Connect Gemini and Grok
 
@@ -112,17 +112,17 @@ The server must be reachable over public HTTPS.
 
 ## Security model
 
-- **OAuth 2.1 authorization server** built in. Authorization Code with mandatory PKCE `S256`. Tokens are audience-bound with Resource Indicators (RFC 8707).
-- **Discovery:** RFC 9728 protected resource metadata and RFC 8414 authorization server metadata. Unauthenticated MCP calls return `401` with `WWW-Authenticate: Bearer resource_metadata="..."`.
-- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. CIMD fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges.
-- **Refresh tokens** are issued for `offline_access`, rotated on use, and revoked as a family if a rotated token is reused.
-- **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009.
-- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. The process will not start with a missing, default, or short password or cookie signing key. Login is rate-limited. Redirect URIs must be exact matches and must be HTTPS or localhost.
+- **OAuth 2.1 authorization server** built in. Authorization Code with mandatory PKCE `S256`. Tokens are audience-bound to one `/mcp/{server_id}` Resource Indicator (RFC 8707).
+- **Discovery:** RFC 9728 protected resource metadata and RFC 8414 authorization server metadata. Unauthenticated MCP calls return `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. OIDC discovery is not advertised.
+- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. DCR is rate-limited and capped. CIMD fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges. CIMD `private_key_jwt` is rejected.
+- **Refresh tokens** are issued for `offline_access`, rotated on use, and revoked as a family if a rotated token is reused. Authorization-code reuse revokes tokens issued for that code.
+- **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009 and revokes the refresh family.
+- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. The process will not start with a missing, default, or short password or cookie signing key. Login is rate-limited. Cookie POSTs require CSRF tokens. Redirect URIs must be exact matches and must be HTTPS or localhost.
 - **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty. HTTPS deployments refuse it unless break-glass is set, and a configured token must name the MCP servers it can access.
 - **No token passthrough.** ConAuth validates the caller token, then talks to the upstream MCP server with its own process or configured headers.
 - **Audit log** records timestamp, client, server, tool, latency, and status. Tool arguments and secrets are not stored.
 - **Origin checks** on MCP endpoints reject unexpected browser Origins (DNS rebinding). Requests without an Origin header are allowed so cloud MCP clients can connect.
-- Serve ConAuth over HTTPS in production. Put TLS on Caddy or another reverse proxy.
+- Serve ConAuth over HTTPS in production. Put TLS on Caddy or another reverse proxy. Production requires an `https://` public URL. Local HTTP works only with `CONAUTH_NON_PRODUCTION=true`. Do not publish port 8080 without TLS.
 
 ## Admin dashboard
 

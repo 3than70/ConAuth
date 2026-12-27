@@ -9,6 +9,7 @@
 </header>
 <div class="card">
   <h2>Remote MCP endpoints</h2>
+  {% if authenticated %}
   <p class="muted">Connect Claude, ChatGPT, Gemini, or Grok to one of these Streamable HTTP URLs. Each endpoint requires an OAuth 2.1 access token.</p>
   <ul>
     {% for server in servers %}
@@ -17,6 +18,9 @@
     <li class="muted">No MCP servers configured.</li>
     {% endfor %}
   </ul>
+  {% else %}
+  <p class="muted">Sign in as admin to view configured MCP endpoints.</p>
+  {% endif %}
 </div>
 <div class="card">
   <h2>Discovery</h2>

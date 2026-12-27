@@ -22,10 +22,9 @@ def test_rfc8414_authorization_server_metadata(client: TestClient) -> None:
     assert "refresh_token" in data["grant_types_supported"]
 
 
-def test_openid_configuration_includes_pkce(client: TestClient) -> None:
+def test_openid_configuration_is_not_advertised(client: TestClient) -> None:
     response = client.get("/.well-known/openid-configuration")
-    assert response.status_code == 200
-    assert response.json()["code_challenge_methods_supported"] == ["S256"]
+    assert response.status_code == 404
 
 
 def test_rfc9728_protected_resource_metadata(client: TestClient) -> None:

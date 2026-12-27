@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from conauth.config import McpServerConfig
+from conauth.redact import redact_text
 
 logger = logging.getLogger("conauth.stdio")
 
@@ -197,14 +198,14 @@ class StdioUpstream:
                 if self._stopped.is_set():
                     break
                 self.status = "restarting"
-                self.last_error = f"process exited with code {self.proc.returncode}"
+                self.last_error = "process exited"
                 logger.warning("%s exited (%s); restarting", self.server_id, self.proc.returncode)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 self.status = "error"
-                self.last_error = str(exc)
-                logger.exception("stdio server %s failed: %s", self.server_id, exc)
+                self.last_error = "stdio server failed"
+                logger.exception("stdio server %s failed: %s", self.server_id, redact_text(str(exc)))
             self._fail_pending("upstream process restarted")
             self._ready.clear()
             if self._stopped.is_set():
@@ -309,7 +310,8 @@ class StdioUpstream:
             line = await self.proc.stderr.readline()
             if not line:
                 break
-            logger.info("%s stderr: %s", self.server_id, line.decode("utf-8", errors="replace").rstrip())
+            text = line.decode("utf-8", errors="replace").rstrip()
+            logger.debug("%s stderr: %s", self.server_id, redact_text(text))
 
     def _fail_pending(self, reason: str) -> None:
         for future in list(self._pending.values()):

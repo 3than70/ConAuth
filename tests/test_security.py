@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from tests.conftest import TEST_ADMIN_PASSWORD, TEST_SECRET_KEY, TEST_STATIC_TOKEN
+from tests.oauth_helpers import ORIGIN, csrf_token
 
 
 def _base_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -28,6 +29,7 @@ def _base_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("CONAUTH_DATABASE_URL", f"sqlite:///{tmp_path / 'conauth.db'}")
     monkeypatch.setenv("CONAUTH_CONFIG", str(config_path))
     monkeypatch.setenv("CONAUTH_LOGIN_DELAY_BASE", "0")
+    monkeypatch.setenv("CONAUTH_NON_PRODUCTION", "true")
     monkeypatch.delenv("CONAUTH_STATIC_TOKEN", raising=False)
     monkeypatch.delenv("CONAUTH_STATIC_TOKEN_SERVERS", raising=False)
     monkeypatch.delenv("CONAUTH_STATIC_TOKEN_BREAK_GLASS", raising=False)
@@ -102,6 +104,7 @@ def test_static_token_requires_named_servers(monkeypatch: pytest.MonkeyPatch, tm
 
 def test_cimd_flags_ignored_without_non_production(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _base_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("CONAUTH_PUBLIC_URL", "https://conauth.example")
     monkeypatch.setenv("CONAUTH_CIMD_ALLOW_HTTP", "true")
     monkeypatch.setenv("CONAUTH_CIMD_ALLOW_PRIVATE", "true")
     monkeypatch.setenv("CONAUTH_NON_PRODUCTION", "false")
@@ -117,12 +120,25 @@ def test_login_rate_limit_and_lockout(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("CONAUTH_LOGIN_GLOBAL_LIMIT", "50")
     settings = Settings(_env_file=None)
     with TestClient(create_app(settings)) as client:
+        token = csrf_token(client)
         for _ in range(2):
-            response = client.post("/login", data={"password": "wrong-password", "next": "/admin"})
+            response = client.post(
+                "/login",
+                data={"password": "wrong-password", "next": "/admin", "csrf_token": token},
+                headers=ORIGIN,
+            )
             assert response.status_code == 401
-        locked = client.post("/login", data={"password": "wrong-password", "next": "/admin"})
+        locked = client.post(
+            "/login",
+            data={"password": "wrong-password", "next": "/admin", "csrf_token": token},
+            headers=ORIGIN,
+        )
         assert locked.status_code == 429
-        again = client.post("/login", data={"password": TEST_ADMIN_PASSWORD, "next": "/admin"})
+        again = client.post(
+            "/login",
+            data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": token},
+            headers=ORIGIN,
+        )
         assert again.status_code == 429
         assert again.headers.get("retry-after")
 
@@ -134,9 +150,15 @@ def test_login_global_rate_limit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     monkeypatch.setenv("CONAUTH_LOGIN_LOCKOUT_FAILURES", "50")
     settings = Settings(_env_file=None)
     with TestClient(create_app(settings)) as client:
-        assert client.post("/login", data={"password": "wrong-password", "next": "/admin"}).status_code == 401
-        assert client.post("/login", data={"password": "wrong-password", "next": "/admin"}).status_code == 401
-        limited = client.post("/login", data={"password": TEST_ADMIN_PASSWORD, "next": "/admin"})
+        token = csrf_token(client)
+        payload = {"password": "wrong-password", "next": "/admin", "csrf_token": token}
+        assert client.post("/login", data=payload, headers=ORIGIN).status_code == 401
+        assert client.post("/login", data=payload, headers=ORIGIN).status_code == 401
+        limited = client.post(
+            "/login",
+            data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": token},
+            headers=ORIGIN,
+        )
         assert limited.status_code == 429
 
 
@@ -169,6 +191,7 @@ def test_static_token_rejected_for_unlisted_server(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("CONAUTH_STATIC_TOKEN", TEST_STATIC_TOKEN)
     monkeypatch.setenv("CONAUTH_STATIC_TOKEN_SERVERS", "demo")
     monkeypatch.setenv("CONAUTH_LOGIN_DELAY_BASE", "0")
+    monkeypatch.setenv("CONAUTH_NON_PRODUCTION", "true")
     reset_settings()
     settings = Settings(_env_file=None)
     with TestClient(create_app(settings)) as client:

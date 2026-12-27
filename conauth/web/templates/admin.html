@@ -5,7 +5,10 @@
     <h1>ConAuth admin</h1>
     <p class="muted">{{ public_url }}</p>
   </div>
-  <form method="post" action="/logout"><button class="secondary" type="submit">Sign out</button></form>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="secondary" type="submit">Sign out</button>
+  </form>
 </header>
 
 <div class="card">
@@ -53,6 +56,7 @@
         <td>
           {% if not client.revoked %}
           <form method="post" action="/admin/clients/revoke">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="client_id" value="{{ client.client_id }}">
             <button class="danger" type="submit">Revoke</button>
           </form>
@@ -80,6 +84,7 @@
         <td>{{ item.expires_at }}</td>
         <td>
           <form method="post" action="/admin/sessions/{{ item.token_hash }}/revoke">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="danger" type="submit">Revoke</button>
           </form>
         </td>

@@ -58,8 +58,8 @@ class McpManager:
         try:
             listed = await upstream.request("tools/list", {})
             upstream.tools = (listed.get("result") or {}).get("tools") or []
-        except Exception as exc:  # noqa: BLE001
-            upstream.last_error = str(exc)
+        except Exception:  # noqa: BLE001
+            upstream.last_error = "tools refresh failed"
         return upstream.tools
 
     async def forward(self, server_id: str, message: dict[str, Any]) -> dict[str, Any] | None:
@@ -68,6 +68,21 @@ class McpManager:
             raise KeyError(server_id)
         method = message.get("method")
         if method is None:
+            return None
+        if method not in {
+            "initialize",
+            "notifications/initialized",
+            "notifications/cancelled",
+            "ping",
+            "tools/list",
+            "tools/call",
+        }:
+            if "id" in message:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": message.get("id"),
+                    "error": {"code": -32601, "message": "Method not found"},
+                }
             return None
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
         if "id" not in message:

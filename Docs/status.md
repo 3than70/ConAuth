@@ -1,9 +1,11 @@
 # Status
 
-Main now contains ConAuth v1, `Docs/`, and the Critical and High security fixes.  
-Pull request: https://github.com/Than70/Conauth/pull/3  
-State: merged  
-Merge commit: `253235bfd1c426164202da1d3323a2c571c2b85953e205e3819676fb5292db9b`
+This branch contains the Medium and Low security fixes on top of the Critical and High fixes already merged to main.
+
+Pull request: https://github.com/Than70/ConAuth/pull/5  
+Branch: `cursor/fix-medium-low-security-4039`  
+Base: `main` at `8542b4d`  
+State: open, not merged
 
 ## What was built
 
@@ -26,34 +28,48 @@ The Critical and High fixes on main:
 - `CONAUTH_STATIC_TOKEN` is unset by default. HTTPS public URLs refuse it unless `CONAUTH_STATIC_TOKEN_BREAK_GLASS=true`. When set, `CONAUTH_STATIC_TOKEN_SERVERS` must name allowed MCP servers. Use is audited as `static_token`. The token value is not logged.
 - stdio children get a reduced environment, an isolated `HOME`/`TMPDIR`/working directory, best-effort Linux landlock, and a privilege drop to `conauth-mcp` or `nobody` when the parent is root. Configured MCP commands remain part of the trusted computing base.
 
+The Medium and Low fixes on this branch:
+
+- Cookie-authenticated POSTs require a CSRF token and an Origin or Referer that matches `CONAUTH_PUBLIC_URL`. Login, consent, and admin send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- Login `next` accepts only `/admin` or a local `/authorize?...` path. After login from authorize, the browser returns to that authorize URL.
+- DCR is rate-limited and capped. Consent marks clients unverified and shows the redirect registrable domain. Redirect URIs with userinfo, backslashes, or non-canonical forms are rejected. Stored grant types are enforced at `/token`.
+- `resource` is required and must be one `/mcp/{server_id}`. The public URL and `/mcp` are no longer token wildcards.
+- Authorization-code reuse revokes tokens issued for that code. Code consume and refresh rotation are atomic. PKCE challenge format is checked at authorize. Revoking an access token also revokes its refresh family.
+- MCP sessions are bound to the creating client id and token hash. Idle sessions expire.
+- HTTP upstreams must be HTTPS, or HTTP on loopback. Only needed MCP methods are forwarded. Clients get generic upstream errors. Redirects are not followed.
+- CIMD `private_key_jwt` is rejected.
+- Production requires an `https://` public URL and Secure cookies. Local HTTP stays available when `CONAUTH_NON_PRODUCTION=true`. Docs say port 8080 must not be published without TLS.
+- Compose PostgreSQL requires a generated `POSTGRES_PASSWORD`. The published `conauth` database password is gone.
+- Responses set CSP, `Referrer-Policy: no-referrer`, and the Caddy example sets HSTS.
+- Audit fields are unchanged. Tool names are capped. Upstream bodies and stdio stderr are redacted in client errors and logs.
+- Authorization codes default to 60 seconds.
+- Admin sessions are stored server-side, rotated on login, and revoked on logout.
+- `/.well-known/openid-configuration` returns 404. RFC 8414 metadata remains.
+- Unused clients expire, CIMD cache rows are evicted, and DCR has a client quota.
+- Missing `${VAR}` expansions fail config load. ConAuth secret variables are not expanded into MCP env or headers unless explicitly allowed.
+- The landing page hides MCP server URLs from anonymous users.
+
 ## Verification
 
-Local, on this documentation change against current main:
+Local, on this branch:
 
 - `ruff check conauth tests` passed
-- `pytest -q` reported 39 passed
-
-CI on the merged security branch, merge commit `253235b`:
-
-- ruff passed
-- pytest 39 passed
-- Docker image `conauth:ci` built
+- `pytest -q` reported 61 passed
 
 ## Known limits
 
-- CIMD clients are treated as public clients. `private_key_jwt` is not implemented.
+- CIMD clients are treated as public clients. `private_key_jwt` is rejected until verification exists.
 - GET SSE is a keepalive stream, not resumable.
 - Legacy HTTP+SSE transport is not implemented.
 - One stdio process is shared by every client of that server id.
 - The process refuses to start unless `CONAUTH_ADMIN_PASSWORD` and `CONAUTH_SECRET_KEY` are unique and long enough.
 - `CONAUTH_STATIC_TOKEN` is unset by default. When set it must name allowed servers, and HTTPS public URLs refuse it unless break-glass is enabled.
 - stdio children get an isolated HOME and working directory. The default Docker image runs ConAuth as non-root `conauth`, so those children still share that uid. Landlock is best-effort and is skipped when the kernel does not support it. Full OS-user isolation needs a runtime that can drop privileges.
-- Medium and low findings from the security review are still open, including CSRF tokens, login `next` handling, open DCR, default token audience, authorization-code reuse, MCP session binding, HTTP upstream relay, CIMD `private_key_jwt`, HTTPS enforcement, Compose PostgreSQL credentials, and security headers.
-- Docker Compose PostgreSQL is behind the `postgres` profile and is unused until `CONAUTH_DATABASE_URL` points at it.
+- Local HTTP, including the Docker quickstart on port 8080, requires `CONAUTH_NON_PRODUCTION=true`. Production must use HTTPS and leave that flag false.
+- Docker Compose PostgreSQL is behind the `postgres` profile and is unused until `CONAUTH_DATABASE_URL` points at it with the generated `POSTGRES_PASSWORD`.
 
 ## Next steps
 
 - Put ConAuth behind HTTPS before connecting Claude, ChatGPT, Gemini, or Grok
 - Replace the demo server in `conauth.yaml` with the real stdio or HTTP MCP servers
-- Address the remaining medium and low security findings before a public HTTPS launch
 - Keep this folder aligned with the code whenever behavior changes

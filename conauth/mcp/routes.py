@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from conauth.crypto import constant_time_equals, new_token
+from conauth.crypto import constant_time_equals, hash_token, new_token
 from conauth.db import AuditEvent, McpSession, session_scope, utcnow
 from conauth.mcp.protocol import is_notification, is_request, jsonrpc_error
 from conauth.oauth.helpers import (
@@ -20,8 +22,19 @@ from conauth.oauth.helpers import (
     resource_url,
     www_authenticate,
 )
+from conauth.redact import cap_tool_name
 
 router = APIRouter()
+logger = logging.getLogger("conauth.mcp.routes")
+
+ALLOWED_MCP_METHODS = {
+    "initialize",
+    "notifications/initialized",
+    "notifications/cancelled",
+    "ping",
+    "tools/list",
+    "tools/call",
+}
 
 
 def _unauthorized(request: Request, server_id: str) -> JSONResponse:
@@ -56,7 +69,7 @@ def _authenticate(request: Request, server_id: str) -> tuple[str, str] | JSONRes
         if server_id not in allowed:
             return _unauthorized(request, server_id)
         _audit("static-token", server_id, "static_token", "", 0.0, "ok")
-        return ("static-token", "static")
+        return ("static-token", hash_token(token))
     with session_scope() as session:
         row = lookup_access_token(session, token)
         if row is None:
@@ -65,6 +78,28 @@ def _authenticate(request: Request, server_id: str) -> tuple[str, str] | JSONRes
         if not resource_matches(row.resource, expected, settings):
             return _unauthorized(request, server_id)
         return (row.client_id, row.token_hash)
+
+
+def _aware(value):
+    if value.tzinfo is None:
+        return value.replace(tzinfo=utcnow().tzinfo)
+    return value
+
+
+def _session_expired(row: McpSession, idle_seconds: int) -> bool:
+    cutoff = utcnow() - timedelta(seconds=idle_seconds)
+    return _aware(row.last_seen_at) <= cutoff
+
+
+def _session_bound(row: McpSession, server_id: str, client_id: str, token_hash: str, idle_seconds: int) -> bool:
+    if row.closed_at is not None or row.server_id != server_id:
+        return False
+    if _session_expired(row, idle_seconds):
+        row.closed_at = utcnow()
+        return False
+    if row.client_id != client_id or row.token_hash != token_hash:
+        return False
+    return True
 
 
 def _wants_sse(request: Request) -> bool:
@@ -108,11 +143,22 @@ def _audit(
                 client_id=client_id,
                 server_id=server_id,
                 method=method,
-                tool=tool,
+                tool=cap_tool_name(tool),
                 latency_ms=latency_ms,
                 status=status,
             )
         )
+
+
+def _load_session(session_id: str, server_id: str, client_id: str, token_hash: str, idle_seconds: int) -> bool:
+    with session_scope() as db:
+        row = db.get(McpSession, session_id)
+        if row is None:
+            return False
+        if not _session_bound(row, server_id, client_id, token_hash, idle_seconds):
+            return False
+        row.last_seen_at = utcnow()
+        return True
 
 
 @router.api_route("/mcp/{server_id}", methods=["POST", "GET", "DELETE"], response_model=None)
@@ -129,18 +175,25 @@ async def mcp_endpoint(server_id: str, request: Request) -> Response:
     auth = _authenticate(request, server_id)
     if isinstance(auth, JSONResponse):
         return auth
-    client_id, _token_hash = auth
+    client_id, token_hash = auth
+    idle_seconds = request.app.state.settings.mcp_session_idle_seconds
 
     if request.method == "GET":
         accept = request.headers.get("accept", "")
         if "text/event-stream" not in accept:
             return Response(status_code=405)
 
+        session_id = request.headers.get("mcp-session-id")
+        if session_id and not _load_session(session_id, server_id, client_id, token_hash, idle_seconds):
+            return JSONResponse(
+                {"jsonrpc": "2.0", "error": {"code": -32001, "message": "Session not found"}},
+                status_code=404,
+            )
+
         async def keepalive():
             yield ": connected\n\n"
 
         headers = {"Cache-Control": "no-cache"}
-        session_id = request.headers.get("mcp-session-id")
         if session_id:
             headers["Mcp-Session-Id"] = session_id
         return StreamingResponse(keepalive(), media_type="text/event-stream", headers=headers)
@@ -150,7 +203,7 @@ async def mcp_endpoint(server_id: str, request: Request) -> Response:
         if session_id:
             with session_scope() as db:
                 row = db.get(McpSession, session_id)
-                if row:
+                if row and _session_bound(row, server_id, client_id, token_hash, idle_seconds):
                     row.closed_at = utcnow()
         return Response(status_code=204)
 
@@ -170,27 +223,28 @@ async def mcp_endpoint(server_id: str, request: Request) -> Response:
 
     for message in messages:
         method = str(message.get("method") or "")
+        if method and method not in ALLOWED_MCP_METHODS:
+            if is_request(message):
+                responses.append(jsonrpc_error(message.get("id"), -32601, "Method not found"))
+            continue
         if is_request(message) and method != "initialize" and not session_header:
             return JSONResponse(
                 jsonrpc_error(message.get("id"), -32600, "Mcp-Session-Id header required"),
                 status_code=400,
             )
         if session_header and method != "initialize":
-            with session_scope() as db:
-                row = db.get(McpSession, session_header)
-                if row is None or row.closed_at is not None or row.server_id != server_id:
-                    return JSONResponse(
-                        jsonrpc_error(message.get("id"), -32001, "Session not found"),
-                        status_code=404,
-                    )
-                row.last_seen_at = utcnow()
+            if not _load_session(session_header, server_id, client_id, token_hash, idle_seconds):
+                return JSONResponse(
+                    jsonrpc_error(message.get("id"), -32001, "Session not found"),
+                    status_code=404,
+                )
 
         started = time.perf_counter()
         tool_name = ""
         if method == "tools/call":
             params = message.get("params") or {}
             if isinstance(params, dict):
-                tool_name = str(params.get("name") or "")
+                tool_name = cap_tool_name(str(params.get("name") or ""))
         status = "ok"
         try:
             if method == "initialize" and is_request(message):
@@ -201,6 +255,7 @@ async def mcp_endpoint(server_id: str, request: Request) -> Response:
                             session_id=new_session_id,
                             server_id=server_id,
                             client_id=client_id,
+                            token_hash=token_hash,
                         )
                     )
             forwarded = await manager.forward(server_id, message)
@@ -210,8 +265,9 @@ async def mcp_endpoint(server_id: str, request: Request) -> Response:
                 responses.append(forwarded)
         except Exception as exc:  # noqa: BLE001
             status = "error"
+            logger.warning("MCP %s method %s failed: %s", server_id, method, type(exc).__name__)
             if is_request(message):
-                responses.append(jsonrpc_error(message.get("id"), -32000, str(exc)))
+                responses.append(jsonrpc_error(message.get("id"), -32000, "Upstream request failed"))
         latency_ms = (time.perf_counter() - started) * 1000
         if method == "tools/call" or method == "tools/list":
             _audit(client_id, server_id, method, tool_name, latency_ms, status)
