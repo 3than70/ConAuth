@@ -39,6 +39,7 @@ from conauth.oauth.helpers import (
 )
 from conauth.oauth.pkce import pkce_format_valid
 from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, safe_login_next, validate_browser_post
+from conauth.web.headers import consent_csp
 from conauth.web.session import is_admin_authenticated
 
 router = APIRouter()
@@ -324,7 +325,7 @@ async def authorize_get(request: Request) -> HTMLResponse:
     localhost_warning = params["redirect_uri"].startswith("http://localhost") or params[
         "redirect_uri"
     ].startswith("http://127.0.0.1")
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request,
         "consent.html",
         {
@@ -335,6 +336,8 @@ async def authorize_get(request: Request) -> HTMLResponse:
             "csrf_token": csrf_token,
         },
     )
+    response.headers["Content-Security-Policy"] = consent_csp(params["redirect_uri"])
+    return response
 
 
 @router.post("/authorize", response_model=None)

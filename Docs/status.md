@@ -1,8 +1,9 @@
 # Status
 
-Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, and the Medium and Low security fixes.  
-Pull request: https://github.com/Than70/ConAuth/pull/5  
-State: merged  
+This branch fixes Chrome admin login. Pages send `Referrer-Policy: no-referrer`, so a Chrome form POST sends `Origin: null` and no Referer. Cookie-authenticated POSTs now accept that opaque Origin when the CSRF token matches. A foreign Origin is still rejected.
+
+Main already contains ConAuth v1, `Docs/`, the Critical and High security fixes, and the Medium and Low security fixes.  
+Last merged security pull request: https://github.com/Than70/ConAuth/pull/5  
 Merge commit: `ae1f0dc92f19a0930736000d8addeab20656757a567cb1e22473ce19bb09e348`
 
 ## What was built
@@ -28,7 +29,7 @@ The Critical and High fixes on main:
 
 The Medium and Low fixes on main:
 
-- Cookie-authenticated POSTs require a CSRF token and an Origin or Referer that matches `CONAUTH_PUBLIC_URL`. Login, consent, and admin send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- Cookie-authenticated POSTs require a CSRF token. A present Origin or Referer must match `CONAUTH_PUBLIC_URL`. Login, consent, and admin send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 - Login `next` accepts only `/admin` or a local `/authorize?...` path. After login from authorize, the browser returns to that authorize URL.
 - DCR is rate-limited and capped. Consent marks clients unverified and shows the redirect registrable domain. Redirect URIs with userinfo, backslashes, or non-canonical forms are rejected. Stored grant types are enforced at `/token`.
 - `resource` is required and must be one `/mcp/{server_id}`. The public URL and `/mcp` are no longer token wildcards.
@@ -47,18 +48,23 @@ The Medium and Low fixes on main:
 - Missing `${VAR}` expansions fail config load. ConAuth secret variables are not expanded into MCP env or headers unless explicitly allowed.
 - The landing page hides MCP server URLs from anonymous users.
 
+The Chrome login CSRF fix on this branch:
+
+- `origin_matches_public_url` treats `Origin: null` as opaque. Chrome sends that value on form POST when `Referrer-Policy` is `no-referrer`.
+- A missing Origin and Referer is accepted only with a valid CSRF token. `Sec-Fetch-Site: cross-site` or `same-site` is rejected.
+- A foreign Origin such as `https://evil.example` is still rejected.
+- Consent CSP `form-action` includes the validated redirect origin, so Chrome can follow the OAuth callback after Approve or Deny.
+
 ## Verification
 
-Local, on this documentation change against current main:
+Local, on this branch:
 
 - `ruff check conauth tests` passed
-- `pytest -q` reported 61 passed
-
-CI on the merged security branch, merge commit `ae1f0dc`:
-
-- ruff passed
-- pytest 61 passed
-- Docker image `conauth:ci` built
+- `pytest -q` reported 62 passed
+- Chrome form login: wrong password showed `Invalid password`; the correct password opened `/admin`
+- Chrome consent Approve redirected to the client callback with `code=`
+- Chrome client revoke, session revoke, and Sign out succeeded
+- Those Chrome POSTs sent `Origin: null` and no Referer
 
 ## Known limits
 

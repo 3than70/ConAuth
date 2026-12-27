@@ -39,17 +39,32 @@ def attach_csrf_cookie(request: Request, response: Response, settings: Settings)
         )
 
 
+def _matches_public_url(value: str, public_scheme: str, public_netloc: str) -> bool:
+    parsed = urlparse(value)
+    return parsed.scheme == public_scheme and parsed.netloc == public_netloc
+
+
 def origin_matches_public_url(request: Request, settings: Settings) -> bool:
+    """Accept a same-origin browser POST, including Chrome's opaque Origin.
+
+    Pages send Referrer-Policy: no-referrer. For a non-GET navigation the Fetch
+    spec then serializes Origin as null and omits Referer. A foreign Origin or
+    Referer is still rejected. Cross-site Fetch metadata is rejected even when
+    Origin is opaque. The CSRF token check still runs after this helper.
+    """
     public = urlparse(settings.public_url)
     origin = (request.headers.get("origin") or "").strip()
-    if origin:
-        parsed = urlparse(origin)
-        return parsed.scheme == public.scheme and parsed.netloc == public.netloc
     referer = (request.headers.get("referer") or "").strip()
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+
+    if fetch_site in {"cross-site", "same-site"}:
+        return False
+    if origin and origin.lower() != "null":
+        return _matches_public_url(origin, public.scheme, public.netloc)
     if referer:
-        parsed = urlparse(referer)
-        return parsed.scheme == public.scheme and parsed.netloc == public.netloc
-    return False
+        return _matches_public_url(referer, public.scheme, public.netloc)
+    # Origin is missing or the opaque "null" value, and Referer is absent.
+    return True
 
 
 def csrf_token_matches(request: Request, submitted: str) -> bool:
