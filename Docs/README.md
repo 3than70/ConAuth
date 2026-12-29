@@ -4,6 +4,7 @@ This folder describes the code on the current branch. Start here, then open the 
 
 | Document | What it covers |
 | --- | --- |
+| [use-cases.md](use-cases.md) | Practical cases where ConAuth exposes and protects an existing MCP server |
 | [architecture.md](architecture.md) | Process layout, request path, storage, and file map |
 | [oauth.md](oauth.md) | Built-in OAuth 2.1 server, discovery, DCR, CIMD, tokens |
 | [mcp-bridge.md](mcp-bridge.md) | stdio and HTTP upstreams, Streamable HTTP, sessions |

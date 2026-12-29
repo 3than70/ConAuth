@@ -145,7 +145,7 @@ CI runs ruff, pytest, and a Docker build.
 
 ## Documentation
 
-Longer notes live in [Docs/](Docs/README.md): architecture, OAuth, the MCP bridge, admin UI, deployment, and current status.
+Longer notes live in [Docs/](Docs/README.md): use cases, architecture, OAuth, the MCP bridge, admin UI, deployment, and current status.
 
 ## License
 
