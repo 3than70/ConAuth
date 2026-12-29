@@ -1,11 +1,14 @@
 # Status
 
-Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, the Medium and Low security fixes, and the Chrome login CSRF fix.  
-Pull request: https://github.com/Than70/ConAuth/pull/7  
+Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, the Medium and Low security fixes, the Chrome login CSRF fix, `GROK.md` at the repository root, and the Grok commands `.grok/commands/project-goals.md` and `.grok/commands/empirical-research.md`.  
+Pull request: https://github.com/3than70/ConAuth/pull/9  
 State: merged  
-Merge commit: `c4649c2b2b1349152e776235b12f17bd35717b65d88a0772903ce768799698e3`
+Merge commit: `8d2b60ddb09dd60d6ca2f266f0c5c101acf830c6f97a7b26a5557590513a4ebd`
 
 Pages send `Referrer-Policy: no-referrer`, so a Chrome form POST sends `Origin: null` and no Referer. Cookie-authenticated POSTs accept that opaque Origin when the CSRF token matches. A foreign Origin is still rejected.
+
+Previous merged Chrome login CSRF pull request: https://github.com/Than70/ConAuth/pull/7  
+Merge commit: `c4649c2b2b1349152e776235b12f17bd35717b65d88a0772903ce768799698e3`
 
 Previous merged security pull request: https://github.com/Than70/ConAuth/pull/5  
 Merge commit: `ae1f0dc92f19a0930736000d8addeab20656757a567cb1e22473ce19bb09e348`
@@ -59,12 +62,25 @@ The Chrome login CSRF fix on main:
 - A foreign Origin such as `https://evil.example` is still rejected.
 - Consent CSP `form-action` includes the validated redirect origin, so Chrome can follow the OAuth callback after Approve or Deny.
 
+The Grok agent files on main:
+
+- `GROK.md` is tracked at the repository root. It covers ConAuth, architecture, run/test/lint, security invariants, and agent rules. It contains no secrets, private hostnames, personal data, or local-only paths.
+- `.grok/commands/project-goals.md` measures ConAuth against documented success criteria.
+- `.grok/commands/empirical-research.md` evaluates a proposed change against project principles with a cheap empirical check.
+- `.gitignore` no longer ignores `GROK.md`.
+
 ## Verification
 
 Local, on this documentation change against current main:
 
 - `ruff check conauth tests` passed
 - `pytest -q` reported 62 passed
+
+CI on the merged Grok agent files, merge commit `8d2b60d`:
+
+- ruff passed
+- pytest 62 passed
+- Docker image `conauth:ci` built
 
 CI on the merged Chrome login CSRF fix, merge commit `c4649c2`:
 
