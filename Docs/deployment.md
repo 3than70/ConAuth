@@ -58,7 +58,7 @@ Defined in `conauth/settings.py` and listed in `.env.example`:
 | Variable | Default | Role |
 | --- | --- | --- |
 | `CONAUTH_PUBLIC_URL` | `http://localhost:8080` | Issuer and resource base. Production requires `https://` |
-| `CONAUTH_ADMIN_PASSWORD` | required | Login and consent. At least 12 characters, no published defaults |
+| `CONAUTH_ADMIN_PASSWORD` | required | Login and consent. At least 12 characters, no published defaults. Optional TOTP is enrolled in `/admin` and stays off until then |
 | `CONAUTH_SECRET_KEY` | required | Signs the admin session cookie. At least 32 characters, no published defaults |
 | `CONAUTH_DATABASE_URL` | `sqlite:///./data/conauth.db` | SQLite or PostgreSQL. Published default DB passwords are refused |
 | `CONAUTH_CONFIG` | auto | Path to YAML |
@@ -79,6 +79,7 @@ Defined in `conauth/settings.py` and listed in `.env.example`:
 | `CONAUTH_LOGIN_LOCKOUT_FAILURES` | `5` | Failed passwords from one IP before lockout |
 | `CONAUTH_LOGIN_LOCKOUT_SECONDS` | `900` | Login lockout duration |
 | `CONAUTH_LOGIN_DELAY_BASE` | `0.25` | Progressive delay base after failed logins |
+| TOTP attempt limits | same as login | `POST /login/totp` and enrollment confirm use the login numeric limits on a separate counter |
 | `CONAUTH_CIMD_FETCH_LIMIT` | `30` | CIMD fetches per window |
 | `CONAUTH_CIMD_FETCH_WINDOW_SECONDS` | `60` | CIMD fetch window |
 | `CONAUTH_DCR_IP_LIMIT` | `10` | `POST /register` attempts per IP per window |

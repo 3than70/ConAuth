@@ -38,9 +38,15 @@ from conauth.oauth.helpers import (
     resource_url,
 )
 from conauth.oauth.pkce import pkce_format_valid
+from conauth.totp import totp_is_enabled, verify_totp_or_recovery
 from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, safe_login_next, validate_browser_post
 from conauth.web.headers import consent_csp
-from conauth.web.session import is_admin_authenticated
+from conauth.web.session import (
+    clear_pending_login,
+    create_pending_login,
+    is_admin_authenticated,
+    pending_login_next,
+)
 
 router = APIRouter()
 
@@ -307,8 +313,8 @@ def _authorize_next(request: Request) -> str:
     return path
 
 
-@router.get("/authorize", response_class=HTMLResponse)
-async def authorize_get(request: Request) -> HTMLResponse:
+@router.get("/authorize", response_model=None)
+async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
     params = _authorize_params(dict(request.query_params))
     client, error = await _validate_authorize(request, params)
     templates = request.app.state.templates
@@ -321,6 +327,8 @@ async def authorize_get(request: Request) -> HTMLResponse:
             status_code=400,
         )
     if not is_admin_authenticated(request):
+        if totp_is_enabled() and pending_login_next(request) is not None:
+            return RedirectResponse("/login/totp", status_code=303)
         return _login_page(request, _authorize_next(request), None)
     localhost_warning = params["redirect_uri"].startswith("http://localhost") or params[
         "redirect_uri"
@@ -681,8 +689,92 @@ async def login(
             response.headers["Retry-After"] = str(locked)
         return response
     guard.record_success(ip)
+    if totp_is_enabled():
+        response = RedirectResponse("/login/totp", status_code=303)
+        create_pending_login(response, settings, next_value)
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
     response = RedirectResponse(next_value, status_code=303)
     create_admin_session(response, settings, request)
+    clear_pending_login(response)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def _totp_page(request: Request, error: str | None, status: int = 200) -> HTMLResponse:
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "totp.html",
+        {
+            "title": "Two-factor authentication",
+            "error": error,
+            "csrf_token": ensure_csrf_token(request),
+        },
+        status_code=status,
+    )
+
+
+@router.get("/login/totp", response_model=None)
+async def login_totp_get(request: Request) -> RedirectResponse | HTMLResponse:
+    if is_admin_authenticated(request):
+        return RedirectResponse("/admin", status_code=303)
+    if not totp_is_enabled() or pending_login_next(request) is None:
+        return RedirectResponse("/admin", status_code=303)
+    return _totp_page(request, None)
+
+
+@router.post("/login/totp", response_model=None)
+async def login_totp_post(
+    request: Request,
+    code: str = Form(...),
+    csrf_token: str = Form(""),
+) -> RedirectResponse | HTMLResponse:
+    import asyncio
+
+    from conauth.web.session import create_admin_session
+
+    settings = _settings(request)
+    templates = request.app.state.templates
+    guard = request.app.state.totp_guard
+    ip = _client_ip(request)
+    next_value = pending_login_next(request)
+    if not validate_browser_post(request, csrf_token):
+        return _totp_page(request, "CSRF check failed", 403)
+    if not totp_is_enabled() or next_value is None:
+        return RedirectResponse("/admin", status_code=303)
+    next_value = safe_login_next(next_value)
+    retry_after = guard.retry_after(ip)
+    if retry_after is not None:
+        response = _totp_page(request, "Too many login attempts", 429)
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+    guard.record_attempt(ip)
+    delay = guard.failure_delay(ip)
+    if delay:
+        await asyncio.sleep(delay)
+    if not verify_totp_or_recovery(settings.secret_key, code):
+        guard.record_failure(ip)
+        locked = guard.lockout_retry_after(ip)
+        status = 429 if locked is not None else 401
+        error = "Too many login attempts" if locked is not None else "Invalid authentication code"
+        response = templates.TemplateResponse(
+            request,
+            "totp.html",
+            {
+                "title": "Two-factor authentication",
+                "error": error,
+                "csrf_token": ensure_csrf_token(request),
+            },
+            status_code=status,
+        )
+        if locked is not None:
+            response.headers["Retry-After"] = str(locked)
+        return response
+    guard.record_success(ip)
+    response = RedirectResponse(next_value, status_code=303)
+    create_admin_session(response, settings, request)
+    clear_pending_login(response)
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
@@ -697,5 +789,6 @@ async def logout(request: Request) -> RedirectResponse:
     revoke_admin_session(request)
     response = RedirectResponse("/admin", status_code=303)
     clear_admin_cookie(response)
+    clear_pending_login(response)
     response.headers["Referrer-Policy"] = "no-referrer"
     return response

@@ -8,10 +8,17 @@ The UI is server-rendered HTML in `conauth/web/templates/` with CSS in `conauth/
 | --- | --- |
 | `GET /` | Discovery links. MCP endpoint URLs are shown only to a signed-in admin |
 | `GET /admin` | Dashboard, or the login form if the session is missing |
-| `POST /login` | Checks `CONAUTH_ADMIN_PASSWORD`. Rate-limited by IP and globally, with lockout. CSRF required. A foreign Origin is rejected. Chrome `Origin: null` from `Referrer-Policy: no-referrer` is accepted with a valid CSRF token |
+| `POST /login` | Checks `CONAUTH_ADMIN_PASSWORD`. Rate-limited by IP and globally, with lockout. CSRF required. A foreign Origin is rejected. Chrome `Origin: null` from `Referrer-Policy: no-referrer` is accepted with a valid CSRF token. If TOTP is enabled, a correct password starts a short-lived pending login and redirects to `/login/totp` without creating the admin session |
+| `GET /login/totp` | Second login step when TOTP is enabled. Requires the pending-login cookie from a successful password check |
+| `POST /login/totp` | Accepts a 6-digit TOTP code or a one-time recovery code, then creates the admin session. Rate-limited. CSRF and Origin rules match login |
 | `POST /logout` | Revokes the server-side admin session and clears the cookie |
-| `GET /authorize` | Login, then consent |
+| `GET /authorize` | Login, then consent. When TOTP is enabled, consent waits until the TOTP step succeeds |
 | `POST /authorize` | Approve or deny. CSRF required. Same Origin rules as login |
+| `POST /admin/totp/start` | Starts TOTP enrollment for a signed-in admin |
+| `GET /admin/totp` | Shows the pending enrollment secret and `otpauth` URI |
+| `POST /admin/totp/confirm` | Confirms enrollment with a 6-digit code, enables TOTP, and shows recovery codes once |
+| `POST /admin/totp/cancel` | Drops an unfinished enrollment |
+| `POST /admin/totp/disable` | Turns TOTP off after the admin password and a current TOTP or recovery code |
 
 The admin cookie is `conauth_admin`, HttpOnly, SameSite=Lax, 12 hours. It is marked Secure when `CONAUTH_PUBLIC_URL` starts with `https://` or `CONAUTH_NON_PRODUCTION` is false. The cookie holds a signed session id; the session row lives in `admin_sessions` and is rotated on login.
 
@@ -21,10 +28,25 @@ The process refuses to start unless `CONAUTH_ADMIN_PASSWORD` and `CONAUTH_SECRET
 
 Login `next` must be a relative path that starts with a single `/` and does not start with `//` or `/\`. Only `/admin` and `/authorize?...` are accepted. After login from authorize, the browser returns to that local authorize URL.
 
+## Optional TOTP
+
+TOTP stays off until an admin enrolls in `/admin`. The local quickstart therefore still signs in with the admin password only.
+
+Enrollment, while signed in:
+
+1. `POST /admin/totp/start` generates a secret, stores it encrypted with a key derived from `CONAUTH_SECRET_KEY`, and shows the secret plus an `otpauth://totp/ConAuth:admin` URI.
+2. The admin adds that secret to an authenticator app and submits a 6-digit code to `POST /admin/totp/confirm`.
+3. On success ConAuth enables TOTP, stores only SHA-256 hashes of eight one-time recovery codes, and shows those codes once.
+
+The TOTP secret is never stored in plaintext and is not written to Docs, `GROK.md`, the audit log, or process logs. After TOTP is enabled, a correct password sets a five-minute HttpOnly pending-login cookie. The admin session is created only after `POST /login/totp` accepts a current code or an unused recovery code. A used TOTP time-step is rejected if it is replayed. TOTP attempts use the same numeric rate limits, delay, and lockout as password login, on a separate counter.
+
+`POST /admin/totp/disable` requires the admin password and a current TOTP or recovery code.
+
 ## Dashboard contents
 
 `GET /admin` refreshes `tools/list` for each upstream, then shows:
 
+- Optional TOTP enrollment, status, and disable
 - MCP servers: id, transport, status, last error, public endpoint, tool names
 - OAuth clients: name, client id, registration type, redirect URIs, revoke
 - Active sessions: unexpired, unrevoked access tokens

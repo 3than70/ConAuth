@@ -28,14 +28,14 @@ Authorization server metadata advertises `registration_endpoint`, `offline_acces
 ## Authorization Code + PKCE
 
 1. `GET /authorize` validates `response_type=code`, registered `redirect_uri`, `code_challenge_method=S256`, PKCE challenge format (43–128 unreserved characters), and a `resource` bound to one `{public_url}/mcp/{server_id}`.
-2. If the admin session is missing, the login page is shown. After login, the browser returns to the local `/authorize?...` path.
+2. If the admin session is missing, the login page is shown. After login, the browser returns to the local `/authorize?...` path. When TOTP is enabled, a correct password is followed by `/login/totp` before consent.
 3. The consent page shows client name, client id, registration type, redirect URI, registrable domain, resource, and scopes. Every DCR or CIMD client is marked unverified. Localhost redirects get an extra warning. The consent response CSP `form-action` includes the validated redirect origin so the browser can follow the callback redirect.
 4. Approve stores a hashed authorization code and redirects with `code` and `state`. OAuth redirects send `Referrer-Policy: no-referrer`.
 5. `POST /token` with `grant_type=authorization_code` checks PKCE, redirect URI, client, stored grant types, and resource, then issues tokens bound to that MCP server.
 
 Scopes kept by the server: `mcp:tools` and `offline_access`. Access token lifetime defaults to 3600 seconds. Authorization codes default to 60 seconds.
 
-Cookie-authenticated POSTs (`/login`, `/authorize`, `/logout`, admin revoke) require a CSRF token. A present Origin or Referer must match `CONAUTH_PUBLIC_URL`. Pages send `Referrer-Policy: no-referrer`, so Chrome form POSTs send `Origin: null` and no Referer; that opaque Origin is accepted when the CSRF token matches and `Sec-Fetch-Site` is not `cross-site` or `same-site`. A foreign Origin is still rejected. Login `next` must be a relative path starting with a single `/`, and only `/admin` or `/authorize?...` are accepted.
+Cookie-authenticated POSTs (`/login`, `/login/totp`, `/authorize`, `/logout`, admin revoke, TOTP enrollment) require a CSRF token. A present Origin or Referer must match `CONAUTH_PUBLIC_URL`. Pages send `Referrer-Policy: no-referrer`, so Chrome form POSTs send `Origin: null` and no Referer; that opaque Origin is accepted when the CSRF token matches and `Sec-Fetch-Site` is not `cross-site` or `same-site`. A foreign Origin is still rejected. Login `next` must be a relative path starting with a single `/`, and only `/admin` or `/authorize?...` are accepted.
 
 ## Resource indicators
 
@@ -51,4 +51,4 @@ Authorization-code consume and refresh rotation use atomic updates (`used_at IS 
 
 ## Login cookie
 
-`POST /login` compares the password to `CONAUTH_ADMIN_PASSWORD` with a length-safe constant-time check and creates a server-side admin session. The cookie is `conauth_admin`, HttpOnly, SameSite=Lax, 12 hours, and Secure when the public URL is HTTPS or the process is not in non-production mode. Login rotates the session. Logout revokes the server-side row and clears the cookie. The same password protects `/admin`. Login is rate-limited by IP and globally, with progressive delay and lockout after repeated failures.
+`POST /login` compares the password to `CONAUTH_ADMIN_PASSWORD` with a length-safe constant-time check. If TOTP is off, it creates a server-side admin session. If TOTP is on, it sets a five-minute pending-login cookie and requires `POST /login/totp` before the session exists. The cookie is `conauth_admin`, HttpOnly, SameSite=Lax, 12 hours, and Secure when the public URL is HTTPS or the process is not in non-production mode. Login rotates the session. Logout revokes the server-side row and clears the cookie. The same password protects `/admin`. Login and TOTP attempts are rate-limited by IP and globally, with progressive delay and lockout after repeated failures.

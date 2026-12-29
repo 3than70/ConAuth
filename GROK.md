@@ -45,7 +45,8 @@ SQLite or PostgreSQL         conauth/db.py
 | `conauth/config.py` | `conauth.yaml` loader and `${VAR}` expansion |
 | `conauth/db.py` | SQLAlchemy models; tokens stored as SHA-256 hashes |
 | `conauth/crypto.py` | Token generation and constant-time compares |
-| `conauth/ratelimit.py` | In-process login, DCR, and CIMD fetch limits |
+| `conauth/totp.py` | Optional TOTP enrollment, verification, and recovery codes |
+| `conauth/ratelimit.py` | In-process login, TOTP, DCR, and CIMD fetch limits |
 | `conauth/redact.py` | Redaction of upstream bodies and stdio stderr |
 | `conauth/oauth/` | Authorization server, PKCE, DCR, CIMD |
 | `conauth/mcp/` | Streamable HTTP bridge, stdio supervisor, HTTP proxy |
@@ -127,6 +128,10 @@ CIMD fetches resolve DNS, reject non-global addresses including CGNAT `100.64.0.
 
 `POST /login` is rate-limited by IP and globally, with progressive delay and lockout. Password compare hashes both sides so length is not leaked.
 
+### Optional TOTP
+
+TOTP stays off until an admin enrolls in `/admin`. After a correct password, enabled TOTP requires `POST /login/totp` before the admin session is created. The same step applies to OAuth consent login. Enrollment shows a secret and `otpauth` URI, then confirms with a 6-digit code. Recovery codes are stored only as hashes. The TOTP secret is stored encrypted and must not appear in Docs, `GROK.md`, logs, or commits. TOTP attempts are rate-limited.
+
 ### H3 — static token
 
 `CONAUTH_STATIC_TOKEN` is unset by default. HTTPS public URLs refuse it unless `CONAUTH_STATIC_TOKEN_BREAK_GLASS=true`. When set, `CONAUTH_STATIC_TOKEN_SERVERS` must name allowed MCP servers. Use is audited as `static_token`. The token value is not logged.
@@ -170,6 +175,7 @@ Counters are in process memory (`conauth/ratelimit.py`, `conauth/settings.py`):
 | Login global | 50 per 900 seconds |
 | Login lockout | 5 failures, 900 seconds |
 | Login delay base | 0.25 seconds |
+| TOTP attempts | Same numeric limits as login, separate counter |
 | DCR per IP | 10 per 3600 seconds |
 | DCR global | 30 per 3600 seconds |
 | DCR max clients | 50 |

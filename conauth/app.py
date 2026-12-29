@@ -60,6 +60,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lockout_seconds=settings.login_lockout_seconds,
         delay_base=settings.login_delay_base,
     )
+    app.state.totp_guard = LoginGuard(
+        ip_limit=settings.login_ip_limit,
+        global_limit=settings.login_global_limit,
+        window_seconds=settings.login_window_seconds,
+        lockout_failures=settings.login_lockout_failures,
+        lockout_seconds=settings.login_lockout_seconds,
+        delay_base=settings.login_delay_base,
+    )
     app.state.dcr_limiter = DualWindowLimiter(
         ip_limit=settings.dcr_ip_limit,
         global_limit=settings.dcr_global_limit,

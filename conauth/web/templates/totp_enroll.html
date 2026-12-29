@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="max-width: 560px; margin: 48px auto;">
+  <h1>Enable two-factor authentication</h1>
+  <p class="muted">Add this account to an authenticator app, then confirm with a 6-digit code. Two-factor authentication stays off until that code is accepted.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <p><strong>Secret</strong></p>
+  <p><code>{{ secret }}</code></p>
+  <p><strong>otpauth URI</strong></p>
+  <p><code>{{ otpauth_uri }}</code></p>
+  <form method="post" action="/admin/totp/confirm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="code">Authentication code</label>
+    <input id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+    <div class="row" style="margin-top: 16px;">
+      <button type="submit">Confirm and enable</button>
+    </div>
+  </form>
+  <form method="post" action="/admin/totp/cancel" style="margin-top: 12px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="secondary" type="submit">Cancel</button>
+  </form>
+</div>
+{% endblock %}
