@@ -1,9 +1,13 @@
 # Status
 
-This branch fixes Chrome admin login. Pages send `Referrer-Policy: no-referrer`, so a Chrome form POST sends `Origin: null` and no Referer. Cookie-authenticated POSTs now accept that opaque Origin when the CSRF token matches. A foreign Origin is still rejected.
+Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, the Medium and Low security fixes, and the Chrome login CSRF fix.  
+Pull request: https://github.com/Than70/ConAuth/pull/7  
+State: merged  
+Merge commit: `c4649c2b2b1349152e776235b12f17bd35717b65d88a0772903ce768799698e3`
 
-Main already contains ConAuth v1, `Docs/`, the Critical and High security fixes, and the Medium and Low security fixes.  
-Last merged security pull request: https://github.com/Than70/ConAuth/pull/5  
+Pages send `Referrer-Policy: no-referrer`, so a Chrome form POST sends `Origin: null` and no Referer. Cookie-authenticated POSTs accept that opaque Origin when the CSRF token matches. A foreign Origin is still rejected.
+
+Previous merged security pull request: https://github.com/Than70/ConAuth/pull/5  
 Merge commit: `ae1f0dc92f19a0930736000d8addeab20656757a567cb1e22473ce19bb09e348`
 
 ## What was built
@@ -48,7 +52,7 @@ The Medium and Low fixes on main:
 - Missing `${VAR}` expansions fail config load. ConAuth secret variables are not expanded into MCP env or headers unless explicitly allowed.
 - The landing page hides MCP server URLs from anonymous users.
 
-The Chrome login CSRF fix on this branch:
+The Chrome login CSRF fix on main:
 
 - `origin_matches_public_url` treats `Origin: null` as opaque. Chrome sends that value on form POST when `Referrer-Policy` is `no-referrer`.
 - A missing Origin and Referer is accepted only with a valid CSRF token. `Sec-Fetch-Site: cross-site` or `same-site` is rejected.
@@ -57,10 +61,19 @@ The Chrome login CSRF fix on this branch:
 
 ## Verification
 
-Local, on this branch:
+Local, on this documentation change against current main:
 
 - `ruff check conauth tests` passed
 - `pytest -q` reported 62 passed
+
+CI on the merged Chrome login CSRF fix, merge commit `c4649c2`:
+
+- ruff passed
+- pytest 62 passed
+- Docker image `conauth:ci` built
+
+Chrome verification recorded with the merged fix:
+
 - Chrome form login: wrong password showed `Invalid password`; the correct password opened `/admin`
 - Chrome consent Approve redirected to the client callback with `code=`
 - Chrome client revoke, session revoke, and Sign out succeeded
