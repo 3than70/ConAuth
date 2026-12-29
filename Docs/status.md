@@ -67,7 +67,7 @@ Optional TOTP on this branch:
 
 - TOTP stays off until an admin enrolls, so the local quickstart still signs in with the password only.
 - After a correct password, enabled TOTP requires `/login/totp` before the admin session is created. The same step applies to OAuth consent login.
-- Enrollment in `/admin` shows a secret and `otpauth` URI, confirms with a 6-digit code, then shows one-time recovery codes. Recovery codes are stored as hashes. The TOTP secret is stored encrypted.
+- Enrollment in `/admin` shows a QR code of the `otpauth` URI, plus the secret and URI for manual entry, confirms with a 6-digit code, then shows one-time recovery codes. Recovery codes are stored as hashes. The TOTP secret is stored encrypted.
 - TOTP attempts are rate-limited. CSRF, Origin, and session rules still apply.
 
 The Grok agent files on main:

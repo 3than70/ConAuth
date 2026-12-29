@@ -45,7 +45,7 @@ SQLite or PostgreSQL         conauth/db.py
 | `conauth/config.py` | `conauth.yaml` loader and `${VAR}` expansion |
 | `conauth/db.py` | SQLAlchemy models; tokens stored as SHA-256 hashes |
 | `conauth/crypto.py` | Token generation and constant-time compares |
-| `conauth/totp.py` | Optional TOTP enrollment, verification, and recovery codes |
+| `conauth/totp.py` | Optional TOTP enrollment, QR code, verification, and recovery codes |
 | `conauth/ratelimit.py` | In-process login, TOTP, DCR, and CIMD fetch limits |
 | `conauth/redact.py` | Redaction of upstream bodies and stdio stderr |
 | `conauth/oauth/` | Authorization server, PKCE, DCR, CIMD |
@@ -130,7 +130,7 @@ CIMD fetches resolve DNS, reject non-global addresses including CGNAT `100.64.0.
 
 ### Optional TOTP
 
-TOTP stays off until an admin enrolls in `/admin`. After a correct password, enabled TOTP requires `POST /login/totp` before the admin session is created. The same step applies to OAuth consent login. Enrollment shows a secret and `otpauth` URI, then confirms with a 6-digit code. Recovery codes are stored only as hashes. The TOTP secret is stored encrypted and must not appear in Docs, `GROK.md`, logs, or commits. TOTP attempts are rate-limited.
+TOTP stays off until an admin enrolls in `/admin`. After a correct password, enabled TOTP requires `POST /login/totp` before the admin session is created. The same step applies to OAuth consent login. Enrollment shows a QR code of the `otpauth` URI, plus the secret and URI for manual entry, then confirms with a 6-digit code. Recovery codes are stored only as hashes. The TOTP secret is stored encrypted and must not appear in Docs, `GROK.md`, logs, or commits. TOTP attempts are rate-limited.
 
 ### H3 — static token
 

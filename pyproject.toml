@@ -23,6 +23,7 @@ dependencies = [
     "python-multipart>=0.0.12",
     "itsdangerous>=2.2",
     "cryptography>=41",
+    "segno>=1.6",
 ]
 
 [project.optional-dependencies]

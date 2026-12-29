@@ -62,7 +62,7 @@ Tokens and authorization codes are stored as SHA-256 hashes. The TOTP secret is 
 | `conauth/app.py` | App factory, `/`, `/health`, security headers |
 | `conauth/settings.py` | Environment settings and startup secret checks |
 | `conauth/config.py` | `conauth.yaml` loader |
-| `conauth/totp.py` | Optional TOTP enrollment, verification, and recovery codes |
+| `conauth/totp.py` | Optional TOTP enrollment, QR code, verification, and recovery codes |
 | `conauth/ratelimit.py` | Login, TOTP, DCR, and CIMD fetch limits |
 | `conauth/oauth/` | Authorization server |
 | `conauth/mcp/` | Bridge and Streamable HTTP |

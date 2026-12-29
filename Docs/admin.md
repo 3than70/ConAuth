@@ -15,7 +15,7 @@ The UI is server-rendered HTML in `conauth/web/templates/` with CSS in `conauth/
 | `GET /authorize` | Login, then consent. When TOTP is enabled, consent waits until the TOTP step succeeds |
 | `POST /authorize` | Approve or deny. CSRF required. Same Origin rules as login |
 | `POST /admin/totp/start` | Starts TOTP enrollment for a signed-in admin |
-| `GET /admin/totp` | Shows the pending enrollment secret and `otpauth` URI |
+| `GET /admin/totp` | Shows the pending enrollment QR code, secret, and `otpauth` URI |
 | `POST /admin/totp/confirm` | Confirms enrollment with a 6-digit code, enables TOTP, and shows recovery codes once |
 | `POST /admin/totp/cancel` | Drops an unfinished enrollment |
 | `POST /admin/totp/disable` | Turns TOTP off after the admin password and a current TOTP or recovery code |
@@ -34,8 +34,8 @@ TOTP stays off until an admin enrolls in `/admin`. The local quickstart therefor
 
 Enrollment, while signed in:
 
-1. `POST /admin/totp/start` generates a secret, stores it encrypted with a key derived from `CONAUTH_SECRET_KEY`, and shows the secret plus an `otpauth://totp/ConAuth:admin` URI.
-2. The admin adds that secret to an authenticator app and submits a 6-digit code to `POST /admin/totp/confirm`.
+1. `POST /admin/totp/start` generates a secret, stores it encrypted with a key derived from `CONAUTH_SECRET_KEY`, and shows a QR code of the `otpauth://totp/ConAuth:admin` URI plus the secret and URI for manual entry.
+2. The admin scans the QR code or enters the secret in an authenticator app and submits a 6-digit code to `POST /admin/totp/confirm`.
 3. On success ConAuth enables TOTP, stores only SHA-256 hashes of eight one-time recovery codes, and shows those codes once.
 
 The TOTP secret is never stored in plaintext and is not written to Docs, `GROK.md`, the audit log, or process logs. After TOTP is enabled, a correct password sets a five-minute HttpOnly pending-login cookie. The admin session is created only after `POST /login/totp` accepts a current code or an unused recovery code. A used TOTP time-step is rejected if it is replayed. TOTP attempts use the same numeric rate limits, delay, and lockout as password login, on a separate counter.

@@ -10,6 +10,7 @@ import struct
 import time
 from urllib.parse import quote
 
+import segno
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import delete, select
 
@@ -43,6 +44,10 @@ def otpauth_uri(secret: str, issuer: str = ISSUER, account: str = ACCOUNT) -> st
         f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_PERIOD}"
     )
     return f"otpauth://totp/{label}?{query}"
+
+
+def otpauth_qr_data_uri(uri: str) -> str:
+    return segno.make(uri, error="m").svg_data_uri(scale=4, border=2, dark="#081018", light="#ffffff")
 
 
 def _decode_secret(secret: str) -> bytes:

@@ -35,6 +35,8 @@ def _enroll(client: TestClient) -> tuple[str, list[str]]:
     )
     assert started.status_code == 200, started.text
     assert "otpauth://totp/" in started.text
+    assert "data:image/svg+xml" in started.text
+    assert "QR code" in started.text
     secret = _compact_secret(started.text)
     confirmed = client.post(
         "/admin/totp/confirm",
