@@ -12,11 +12,17 @@ from conauth.db import AdminSession, session_scope, utcnow
 from conauth.settings import Settings
 
 COOKIE_NAME = "conauth_admin"
+PENDING_COOKIE_NAME = "conauth_login_pending"
 MAX_AGE = 60 * 60 * 12
+PENDING_MAX_AGE = 5 * 60
 
 
 def _serializer(settings: Settings) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.secret_key, salt="conauth-admin")
+
+
+def _pending_serializer(settings: Settings) -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(settings.secret_key, salt="conauth-login-pending")
 
 
 def _aware(value):
@@ -94,3 +100,37 @@ def revoke_admin_session(request: Request) -> None:
 
 def clear_admin_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE_NAME, path="/")
+
+
+def create_pending_login(response: Response, settings: Settings, next_value: str) -> None:
+    value = _pending_serializer(settings).dumps({"next": next_value})
+    response.set_cookie(
+        PENDING_COOKIE_NAME,
+        value,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        max_age=PENDING_MAX_AGE,
+        path="/",
+    )
+
+
+def pending_login_next(request: Request) -> str | None:
+    settings: Settings = request.app.state.settings
+    cookie = request.cookies.get(PENDING_COOKIE_NAME)
+    if not cookie:
+        return None
+    try:
+        data = _pending_serializer(settings).loads(cookie, max_age=PENDING_MAX_AGE)
+    except BadSignature:
+        return None
+    if not isinstance(data, dict):
+        return None
+    next_value = data.get("next")
+    if not isinstance(next_value, str) or not next_value:
+        return None
+    return next_value
+
+
+def clear_pending_login(response: Response) -> None:
+    response.delete_cookie(PENDING_COOKIE_NAME, path="/")

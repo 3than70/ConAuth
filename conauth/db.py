@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine, inspect, select, text
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, create_engine, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -122,6 +122,25 @@ class AdminSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class AdminTotp(Base):
+    __tablename__ = "admin_totp"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pending_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AdminTotpRecovery(Base):
+    __tablename__ = "admin_totp_recovery"
+
+    code_hash: Mapped[str] = mapped_column(String(128), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
 
@@ -200,6 +219,8 @@ def get_session() -> Iterator[Session]:
 __all__ = [
     "AccessToken",
     "AdminSession",
+    "AdminTotp",
+    "AdminTotpRecovery",
     "AuditEvent",
     "AuthorizationCode",
     "Base",

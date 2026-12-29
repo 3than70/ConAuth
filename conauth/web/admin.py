@@ -6,18 +6,33 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 
+from conauth.crypto import constant_time_equals
 from conauth.db import AccessToken, AuditEvent, OAuthClient, RefreshToken, session_scope, utcnow
 from conauth.oauth.helpers import client_public_dict
 from conauth.oauth.routes import expire_unused_clients, revoke_refresh_family
+from conauth.totp import (
+    cancel_totp_enrollment,
+    confirm_totp_enrollment,
+    disable_totp,
+    format_totp_secret,
+    otpauth_qr_data_uri,
+    otpauth_uri,
+    pending_enrollment_secret,
+    start_totp_enrollment,
+    totp_is_enabled,
+    totp_status,
+)
 from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, validate_browser_post
-from conauth.web.session import is_admin_authenticated
+from conauth.web.session import is_admin_authenticated, pending_login_next
 
 router = APIRouter()
 
 
-def _require_admin(request: Request) -> HTMLResponse | None:
+def _require_admin(request: Request) -> HTMLResponse | RedirectResponse | None:
     if is_admin_authenticated(request):
         return None
+    if totp_is_enabled() and pending_login_next(request) is not None:
+        return RedirectResponse("/login/totp", status_code=303)
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request,
@@ -31,11 +46,27 @@ def _require_admin(request: Request) -> HTMLResponse | None:
     )
 
 
-@router.get("/admin", response_class=HTMLResponse)
-async def admin_home(request: Request) -> HTMLResponse:
-    denied = _require_admin(request)
-    if denied:
-        return denied
+def _admin_redirect() -> RedirectResponse:
+    return RedirectResponse("/admin", status_code=303)
+
+
+def _enroll_page(request: Request, secret: str, error: str | None = None, status: int = 200) -> HTMLResponse:
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "totp_enroll.html",
+        {
+            "title": "Enable two-factor authentication",
+            "secret": format_totp_secret(secret),
+            "otpauth_uri": otpauth_uri(secret),
+            "qr_data_uri": otpauth_qr_data_uri(otpauth_uri(secret)),
+            "error": error,
+            "csrf_token": ensure_csrf_token(request),
+        },
+        status_code=status,
+    )
+
+
+async def _admin_dashboard(request: Request, error: str | None = None) -> HTMLResponse:
     expire_unused_clients(request.app.state.settings)
     manager = request.app.state.manager
     for server_id in list(manager.upstreams):
@@ -96,8 +127,135 @@ async def admin_home(request: Request) -> HTMLResponse:
             "audit": audit,
             "public_url": settings.public_url,
             "csrf_token": ensure_csrf_token(request),
+            "totp": totp_status(),
+            "error": error,
         },
     )
+
+
+@router.get("/admin", response_model=None)
+async def admin_home(request: Request) -> HTMLResponse | RedirectResponse:
+    denied = _require_admin(request)
+    if denied:
+        return denied
+    return await _admin_dashboard(request)
+
+
+@router.post("/admin/totp/start", response_model=None)
+async def totp_start(request: Request) -> HTMLResponse | RedirectResponse:
+    if not is_admin_authenticated(request):
+        return _admin_redirect()
+    form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return _admin_redirect()
+    started = start_totp_enrollment(request.app.state.settings.secret_key)
+    if started is None:
+        return _admin_redirect()
+    secret, _uri = started
+    return _enroll_page(request, secret)
+
+
+@router.get("/admin/totp", response_model=None)
+async def totp_enroll_get(request: Request) -> HTMLResponse | RedirectResponse:
+    denied = _require_admin(request)
+    if denied:
+        return denied
+    secret = pending_enrollment_secret(request.app.state.settings.secret_key)
+    if secret is None:
+        return _admin_redirect()
+    return _enroll_page(request, secret)
+
+
+@router.post("/admin/totp/confirm", response_model=None)
+async def totp_confirm(request: Request) -> HTMLResponse | RedirectResponse:
+    if not is_admin_authenticated(request):
+        return _admin_redirect()
+    form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return _admin_redirect()
+    settings = request.app.state.settings
+    secret = pending_enrollment_secret(settings.secret_key)
+    if secret is None:
+        return _admin_redirect()
+    guard = request.app.state.totp_guard
+    ip = request.client.host if request.client and request.client.host else "unknown"
+    retry_after = guard.retry_after(ip)
+    if retry_after is not None:
+        response = _enroll_page(request, secret, "Too many attempts", 429)
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+    guard.record_attempt(ip)
+    delay = guard.failure_delay(ip)
+    if delay:
+        import asyncio
+
+        await asyncio.sleep(delay)
+    recovery_codes = confirm_totp_enrollment(settings.secret_key, str(form.get("code") or ""))
+    if recovery_codes is None:
+        guard.record_failure(ip)
+        locked = guard.lockout_retry_after(ip)
+        status = 429 if locked is not None else 401
+        error = "Too many attempts" if locked is not None else "Invalid authentication code"
+        response = _enroll_page(request, secret, error, status)
+        if locked is not None:
+            response.headers["Retry-After"] = str(locked)
+        return response
+    guard.record_success(ip)
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "totp_recovery.html",
+        {
+            "title": "Recovery codes",
+            "recovery_codes": recovery_codes,
+            "csrf_token": ensure_csrf_token(request),
+        },
+    )
+
+
+@router.post("/admin/totp/cancel")
+async def totp_cancel(request: Request) -> RedirectResponse:
+    if not is_admin_authenticated(request):
+        return _admin_redirect()
+    form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return _admin_redirect()
+    cancel_totp_enrollment()
+    return _admin_redirect()
+
+
+@router.post("/admin/totp/disable", response_model=None)
+async def totp_disable(request: Request) -> HTMLResponse | RedirectResponse:
+    if not is_admin_authenticated(request):
+        return _admin_redirect()
+    form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return _admin_redirect()
+    settings = request.app.state.settings
+    password = str(form.get("password") or "")
+    code = str(form.get("code") or "")
+    guard = request.app.state.totp_guard
+    ip = request.client.host if request.client and request.client.host else "unknown"
+    retry_after = guard.retry_after(ip)
+    if retry_after is not None:
+        response = await _admin_dashboard(request, error="Too many attempts")
+        response.headers["Retry-After"] = str(retry_after)
+        response.status_code = 429
+        return response
+    guard.record_attempt(ip)
+    password_ok = constant_time_equals(password, settings.admin_password)
+    if not password_ok or not disable_totp(settings.secret_key, code):
+        guard.record_failure(ip)
+        locked = guard.lockout_retry_after(ip)
+        error = "Too many attempts" if locked is not None else "Could not disable two-factor authentication"
+        response = await _admin_dashboard(request, error=error)
+        if locked is not None:
+            response.headers["Retry-After"] = str(locked)
+            response.status_code = 429
+        else:
+            response.status_code = 401
+        return response
+    guard.record_success(ip)
+    return _admin_redirect()
 
 
 @router.post("/admin/clients/revoke")

@@ -11,6 +11,34 @@
   </form>
 </header>
 
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<div class="card">
+  <h2>Two-factor authentication</h2>
+  {% if totp.enabled %}
+  <p>Authenticator codes are required after the admin password. Unused recovery codes: {{ totp.unused_recovery_codes }}.</p>
+  <form method="post" action="/admin/totp/disable">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="disable-password">Admin password</label>
+    <input id="disable-password" type="password" name="password" required>
+    <label for="disable-code">Authentication or recovery code</label>
+    <input id="disable-code" type="text" name="code" required>
+    <div class="row" style="margin-top: 16px;">
+      <button class="danger" type="submit">Disable two-factor authentication</button>
+    </div>
+  </form>
+  {% elif totp.pending %}
+  <p class="muted">Enrollment is in progress. Confirm a code from your authenticator app to turn it on.</p>
+  <p><a class="btn" href="/admin/totp">Continue enrollment</a></p>
+  {% else %}
+  <p class="muted">Optional. After you enroll, admin and consent login ask for a 6-digit code. The local quickstart stays password-only until then.</p>
+  <form method="post" action="/admin/totp/start">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Enable two-factor authentication</button>
+  </form>
+  {% endif %}
+</div>
+
 <div class="card">
   <h2>MCP servers</h2>
   <div class="table-wrap">

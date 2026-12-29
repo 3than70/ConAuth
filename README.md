@@ -86,7 +86,7 @@ Environment variables are listed in [.env.example](.env.example). Storage defaul
 3. Enter the MCP URL, for example `https://conauth.example.com/mcp/demo`.
 4. Choose **OAuth**. Prefer **Claude's OAuth client (CIMD)** or **Automatic registration (DCR)**. Both are supported.
 5. If you register your own client, use redirect URI `https://claude.ai/api/mcp/auth_callback`.
-6. When the browser opens, enter the ConAuth admin password and approve access.
+6. When the browser opens, enter the ConAuth admin password. If TOTP is enabled, enter the authenticator or recovery code, then approve access.
 7. Enable the connector in a conversation and call a tool.
 
 Claude requests `offline_access` when it is listed in authorization server metadata. ConAuth advertises that scope and issues rotating refresh tokens.
@@ -117,7 +117,7 @@ The server must be reachable over public HTTPS.
 - **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. DCR is rate-limited and capped. CIMD fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges. CIMD `private_key_jwt` is rejected.
 - **Refresh tokens** are issued for `offline_access`, rotated on use, and revoked as a family if a rotated token is reused. Authorization-code reuse revokes tokens issued for that code.
 - **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009 and revokes the refresh family.
-- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. The process will not start with a missing, default, or short password or cookie signing key. Login is rate-limited. Cookie POSTs require CSRF tokens. Redirect URIs must be exact matches and must be HTTPS or localhost.
+- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. Optional TOTP can be enrolled in `/admin`; until then login stays password-only. The process will not start with a missing, default, or short password or cookie signing key. Login and TOTP attempts are rate-limited. Cookie POSTs require CSRF tokens. Redirect URIs must be exact matches and must be HTTPS or localhost.
 - **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty. HTTPS deployments refuse it unless break-glass is set, and a configured token must name the MCP servers it can access.
 - **No token passthrough.** ConAuth validates the caller token, then talks to the upstream MCP server with its own process or configured headers.
 - **Audit log** records timestamp, client, server, tool, latency, and status. Tool arguments and secrets are not stored.
@@ -128,6 +128,7 @@ The server must be reachable over public HTTPS.
 
 `/admin` shows:
 
+- Optional TOTP enrollment and status
 - Live status of each MCP server and the tools it exposes
 - Registered OAuth clients, with one-click revoke
 - Active access-token sessions, with one-click revoke

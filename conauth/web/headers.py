@@ -29,7 +29,7 @@ def consent_csp(redirect_uri: str) -> str:
         return CSP.replace("form-action 'self'", f"form-action 'self' {origin}")
     return CSP
 
-HTML_PREFIXES = ("/", "/login", "/authorize", "/admin", "/logout")
+HTML_PREFIXES = ("/", "/login", "/login/totp", "/authorize", "/admin", "/logout")
 
 
 def apply_security_headers(request: Request, response: Response) -> None:
@@ -45,10 +45,13 @@ def _needs_frame_protection(path: str, response: Response) -> bool:
     content_type = response.headers.get("content-type", "")
     if "text/html" in content_type:
         return True
-    if path in {"/", "/authorize", "/admin", "/login", "/logout"} or path.startswith("/admin"):
+    if path in {"/", "/authorize", "/admin", "/login", "/login/totp", "/logout"} or path.startswith("/admin"):
         return True
     if response.status_code in {301, 302, 303, 307, 308} and (
-        path.startswith("/authorize") or path.startswith("/login") or path.startswith("/admin") or path == "/logout"
+        path.startswith("/authorize")
+        or path.startswith("/login")
+        or path.startswith("/admin")
+        or path == "/logout"
     ):
         return True
     return False

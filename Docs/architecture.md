@@ -48,10 +48,12 @@ Tables:
 - `refresh_tokens`
 - `mcp_sessions`
 - `admin_sessions`
+- `admin_totp`
+- `admin_totp_recovery`
 - `audit_events`
 - `cimd_cache`
 
-Tokens and authorization codes are stored as SHA-256 hashes.
+Tokens and authorization codes are stored as SHA-256 hashes. The TOTP secret is stored encrypted. Recovery codes are stored as SHA-256 hashes.
 
 ## File map
 
@@ -60,11 +62,12 @@ Tokens and authorization codes are stored as SHA-256 hashes.
 | `conauth/app.py` | App factory, `/`, `/health`, security headers |
 | `conauth/settings.py` | Environment settings and startup secret checks |
 | `conauth/config.py` | `conauth.yaml` loader |
-| `conauth/ratelimit.py` | Login, DCR, and CIMD fetch limits |
+| `conauth/totp.py` | Optional TOTP enrollment, QR code, verification, and recovery codes |
+| `conauth/ratelimit.py` | Login, TOTP, DCR, and CIMD fetch limits |
 | `conauth/oauth/` | Authorization server |
 | `conauth/mcp/` | Bridge and Streamable HTTP |
 | `conauth/web/` | Templates, CSS, admin routes, CSRF, server-side sessions |
 | `conauth/demo_mcp.py` | Bundled stdio demo server (`echo`, `add`, `ping`) |
 | `scripts/generate-env.sh` | Writes unique admin password, secret key, and Postgres password into `.env` |
-| `tests/` | Discovery, OAuth, CIMD, stdio, HTTP, admin, security |
+| `tests/` | Discovery, OAuth, CIMD, stdio, HTTP, admin, TOTP, security |
 | `.github/workflows/ci.yml` | SHA-256 checkout, ruff, pytest, Docker build |

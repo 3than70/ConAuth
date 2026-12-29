@@ -22,6 +22,7 @@ ConAuth v1 is a FastAPI app that:
 - Exposes each server at `/mcp/{server_id}` over Streamable HTTP
 - Runs a built-in OAuth 2.1 authorization server with PKCE, DCR, CIMD, refresh rotation, and audience checks
 - Serves login, consent, and an `/admin` dashboard
+- Optional TOTP after the admin password, enrolled in `/admin`
 - Ships Docker Compose, a Caddy example, pytest, ruff, and GitHub Actions
 
 The bundled demo server is `conauth.demo_mcp` with tools `echo`, `add`, and `ping`.
@@ -62,6 +63,13 @@ The Chrome login CSRF fix on main:
 - A foreign Origin such as `https://evil.example` is still rejected.
 - Consent CSP `form-action` includes the validated redirect origin, so Chrome can follow the OAuth callback after Approve or Deny.
 
+Optional TOTP on this branch:
+
+- TOTP stays off until an admin enrolls, so the local quickstart still signs in with the password only.
+- After a correct password, enabled TOTP requires `/login/totp` before the admin session is created. The same step applies to OAuth consent login.
+- Enrollment in `/admin` shows a QR code of the `otpauth` URI, plus the secret and URI for manual entry, confirms with a 6-digit code, then shows one-time recovery codes. Recovery codes are stored as hashes. The TOTP secret is stored encrypted.
+- TOTP attempts are rate-limited. CSRF, Origin, and session rules still apply.
+
 The Grok agent files on main:
 
 - `GROK.md` is tracked at the repository root. It covers ConAuth, architecture, run/test/lint, security invariants, and agent rules. It contains no secrets, private hostnames, personal data, or local-only paths.
@@ -71,10 +79,10 @@ The Grok agent files on main:
 
 ## Verification
 
-Local, on this documentation change against current main:
+Local, on this TOTP change:
 
 - `ruff check conauth tests` passed
-- `pytest -q` reported 62 passed
+- `pytest -q` reported 75 passed
 
 CI on the merged Grok agent files, merge commit `8d2b60d`:
 
