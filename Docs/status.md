@@ -1,11 +1,18 @@
 # Status
 
-Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, the Medium and Low security fixes, the Chrome login CSRF fix, `GROK.md` at the repository root, and the Grok commands `.grok/commands/project-goals.md` and `.grok/commands/empirical-research.md`.  
-Pull request: https://github.com/3than70/ConAuth/pull/9  
+Main now contains ConAuth v1, `Docs/`, the Critical and High security fixes, the Medium and Low security fixes, the Chrome login CSRF fix, `GROK.md` at the repository root, the Grok commands `.grok/commands/project-goals.md` and `.grok/commands/empirical-research.md`, optional TOTP for admin login, and `Docs/use-cases.md`.  
+Optional TOTP pull request: https://github.com/3than70/ConAuth/pull/11  
 State: merged  
-Merge commit: `8d2b60ddb09dd60d6ca2f266f0c5c101acf830c6f97a7b26a5557590513a4ebd`
+Merge commit: `5c4159d90d980fd66d9dda61cb3edaaa05bf042f3bc8ead30dd003d777172dd7`
+
+Use-cases documentation pull request: https://github.com/3than70/ConAuth/pull/12  
+State: merged  
+Merge commit: `a5dda9f1ed7530a28e87d2b516f01e08f8a525d1d93b6654b7be1657c7791efb`
 
 Pages send `Referrer-Policy: no-referrer`, so a Chrome form POST sends `Origin: null` and no Referer. Cookie-authenticated POSTs accept that opaque Origin when the CSRF token matches. A foreign Origin is still rejected.
+
+Previous merged Grok agent files pull request: https://github.com/3than70/ConAuth/pull/9  
+Merge commit: `8d2b60ddb09dd60d6ca2f266f0c5c101acf830c6f97a7b26a5557590513a4ebd`
 
 Previous merged Chrome login CSRF pull request: https://github.com/Than70/ConAuth/pull/7  
 Merge commit: `c4649c2b2b1349152e776235b12f17bd35717b65d88a0772903ce768799698e3`
@@ -63,7 +70,7 @@ The Chrome login CSRF fix on main:
 - A foreign Origin such as `https://evil.example` is still rejected.
 - Consent CSP `form-action` includes the validated redirect origin, so Chrome can follow the OAuth callback after Approve or Deny.
 
-Optional TOTP on this branch:
+Optional TOTP on main:
 
 - TOTP stays off until an admin enrolls, so the local quickstart still signs in with the password only.
 - After a correct password, enabled TOTP requires `/login/totp` before the admin session is created. The same step applies to OAuth consent login.
@@ -77,7 +84,7 @@ The Grok agent files on main:
 - `.grok/commands/empirical-research.md` evaluates a proposed change against project principles with a cheap empirical check.
 - `.gitignore` no longer ignores `GROK.md`.
 
-Documentation on this branch:
+Documentation on main:
 
 - `Docs/use-cases.md` describes practical cases where ConAuth helps. ConAuth does not provide the MCP server. It exposes and protects an MCP server the operator already runs. The page covers a local project-files MCP used from Claude, a small team notes server, and trying an MCP tool from ChatGPT without an external identity provider. A built-in MCP server is noted as a later idea, separate from the bridge.
 
