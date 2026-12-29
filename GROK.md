@@ -61,6 +61,7 @@ Config lookup order: `CONAUTH_CONFIG` if set, then `./conauth.yaml`, then `./con
 
 | Document | What it covers |
 | --- | --- |
+| `Docs/use-cases.md` | Practical cases where ConAuth exposes and protects an existing MCP server |
 | `Docs/architecture.md` | Process layout, request path, storage, file map |
 | `Docs/oauth.md` | OAuth 2.1, discovery, DCR, CIMD, tokens |
 | `Docs/mcp-bridge.md` | stdio and HTTP upstreams, Streamable HTTP, sessions |

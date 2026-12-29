@@ -77,6 +77,10 @@ The Grok agent files on main:
 - `.grok/commands/empirical-research.md` evaluates a proposed change against project principles with a cheap empirical check.
 - `.gitignore` no longer ignores `GROK.md`.
 
+Documentation on this branch:
+
+- `Docs/use-cases.md` describes practical cases where ConAuth helps. ConAuth does not provide the MCP server. It exposes and protects an MCP server the operator already runs. The page covers a local project-files MCP used from Claude, a small team notes server, and trying an MCP tool from ChatGPT without an external identity provider. A built-in MCP server is noted as a later idea, separate from the bridge.
+
 ## Verification
 
 Local, on this TOTP change:
