@@ -126,6 +126,8 @@ The server must be reachable over public HTTPS.
 
 ## Admin dashboard
 
+The login, consent, and admin pages are available in French and English. They follow the browser language, and a selector on each page changes it.
+
 `/admin` shows:
 
 - Optional TOTP enrollment and status

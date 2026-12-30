@@ -30,6 +30,7 @@ ConAuth v1 is a FastAPI app that:
 - Runs a built-in OAuth 2.1 authorization server with PKCE, DCR, CIMD, refresh rotation, and audience checks
 - Serves login, consent, and an `/admin` dashboard
 - Optional TOTP after the admin password, enrolled in `/admin`
+- Pages in French and English, following the browser language, with a selector on each page
 - Ships Docker Compose, a Caddy example, pytest, ruff, and GitHub Actions
 
 The bundled demo server is `conauth.demo_mcp` with tools `echo`, `add`, and `ping`.

@@ -1,13 +1,22 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ title }} · ConAuth</title>
+  <title>{{ t(title) }} · ConAuth</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <div class="wrap">
+    {% block language %}
+    <form class="language" method="post" action="/language" aria-label="{{ t('Language') }}">
+      <input type="hidden" name="csrf_token" value="{{ language_csrf }}">
+      <input type="hidden" name="return_to" value="{{ next if next is defined else language_return }}">
+      {% for code, name in languages.items() %}
+      <button type="submit" name="lang" value="{{ code }}" lang="{{ code }}"{% if code == lang %} aria-current="true"{% endif %}>{{ name }}</button>
+      {% endfor %}
+    </form>
+    {% endblock %}
     {% block content %}{% endblock %}
   </div>
 </body>

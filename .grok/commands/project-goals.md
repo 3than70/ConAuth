@@ -159,9 +159,9 @@ et le correctif CSRF de connexion Chrome (PR #7) (`Docs/status.md`).
 ### 8. Interface web (`conauth/web/`)
 
 - **Objectif** : pages de connexion, de consentement et d'administration rendues côté serveur, sans framework front (`Docs/admin.md`). Ethan a indiqué le 29 décembre 2026 que le front doit être disponible en deux langues, français et anglais.
-- **Métriques** : les gabarits déclarent `<html lang="en">` (`conauth/web/templates/base.html`) ; aucun mécanisme de traduction dans `conauth/`. Langues disponibles : **anglais seulement** ; le français manque.
-- **Cible** : français et anglais disponibles (demande d'Ethan) ; façon de choisir la langue : à définir par Ethan.
-- **Mesure** : `grep -rn 'lang=' conauth/web/templates` et relecture des textes visibles de `login.html`, `consent.html`, `admin.html`, `index.html`, `error.html`.
+- **Métriques** : langues disponibles : **français et anglais** (`conauth/web/i18n.py`). La langue suit le navigateur (`Accept-Language`), puis le choix fait avec le sélecteur (cookie `conauth_lang`).
+- **Cible** : français et anglais disponibles (demande d'Ethan) ; aucun texte visible sans traduction.
+- **Mesure** : `pytest -q tests/test_i18n.py`
 
 ## Format du rapport
 

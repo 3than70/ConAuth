@@ -24,6 +24,8 @@ from conauth.settings import Settings, get_settings
 from conauth.web.admin import router as admin_router
 from conauth.web.csrf import attach_csrf_cookie, ensure_csrf_token
 from conauth.web.headers import apply_security_headers
+from conauth.web.i18n import language_context
+from conauth.web.i18n import router as language_router
 from conauth.web.session import is_admin_authenticated
 
 logging.basicConfig(level=logging.INFO)
@@ -38,7 +40,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     init_db(settings)
     config = load_config(settings.resolved_config_path())
     manager = McpManager(config)
-    templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
+    templates = Jinja2Templates(
+        directory=str(WEB_DIR / "templates"),
+        context_processors=[language_context],
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -113,5 +118,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(oauth_router)
     app.include_router(admin_router)
+    app.include_router(language_router)
     app.include_router(mcp_router)
     return app
