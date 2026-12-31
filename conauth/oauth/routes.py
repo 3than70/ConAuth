@@ -51,6 +51,9 @@ from conauth.web.session import (
 
 router = APIRouter()
 
+MAX_REDIRECT_URIS = 20
+MAX_REDIRECT_URI_LENGTH = 2048
+
 
 def _settings(request: Request):
     return request.app.state.settings
@@ -209,8 +212,10 @@ async def register_client(request: Request) -> JSONResponse:
     redirect_uris = body.get("redirect_uris") or []
     if not isinstance(redirect_uris, list) or not redirect_uris:
         return _oauth_error("invalid_redirect_uri", "redirect_uris is required")
+    if len(redirect_uris) > MAX_REDIRECT_URIS:
+        return _oauth_error("invalid_redirect_uri", "too many redirect_uris")
     for uri in redirect_uris:
-        if not isinstance(uri, str) or not redirect_uri_allowed(uri):
+        if not isinstance(uri, str) or len(uri) > MAX_REDIRECT_URI_LENGTH or not redirect_uri_allowed(uri):
             return _oauth_error("invalid_redirect_uri", "redirect_uri not allowed")
     auth_method = body.get("token_endpoint_auth_method") or "none"
     if auth_method not in {"none", "client_secret_post", "client_secret_basic"}:

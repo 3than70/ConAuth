@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     dcr_window_seconds: int = Field(default=3600, alias="CONAUTH_DCR_WINDOW_SECONDS")
     dcr_max_clients: int = Field(default=50, alias="CONAUTH_DCR_MAX_CLIENTS")
     unused_client_ttl: int = Field(default=60 * 60 * 24 * 7, alias="CONAUTH_UNUSED_CLIENT_TTL")
+    mcp_max_body_bytes: int = Field(default=4 * 1024 * 1024, alias="CONAUTH_MCP_MAX_BODY_BYTES")
     mcp_session_idle_seconds: int = Field(default=1800, alias="CONAUTH_MCP_SESSION_IDLE_SECONDS")
     allow_secret_expansion: bool = Field(default=False, alias="CONAUTH_ALLOW_SECRET_EXPANSION")
     postgres_password: str = Field(default="", alias="POSTGRES_PASSWORD")
