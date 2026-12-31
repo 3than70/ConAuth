@@ -114,11 +114,13 @@ The server must be reachable over public HTTPS.
 
 - **OAuth 2.1 authorization server** built in. Authorization Code with mandatory PKCE `S256`. Tokens are audience-bound to one `/mcp/{server_id}` Resource Indicator (RFC 8707).
 - **Discovery:** RFC 9728 protected resource metadata and RFC 8414 authorization server metadata. Unauthenticated MCP calls return `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. OIDC discovery is not advertised.
-- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. DCR is rate-limited and capped. CIMD fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges. CIMD `private_key_jwt` is rejected, unless the document also lists `none`.
-- **Refresh tokens** are issued to clients that request `offline_access` or declare the `refresh_token` grant, rotated on use, and revoked as a family if a rotated token is reused. Authorization-code reuse revokes tokens issued for that code.
+- **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. DCR is rate-limited, and new registrations replace the oldest unapproved ones. CIMD documents are fetched only for a signed-in admin. Those fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges. CIMD `private_key_jwt` is rejected, unless the document also lists `none`.
+- **Refresh tokens** are issued to clients that request `offline_access` or declare the `refresh_token` grant, rotated on use, revoked as a family if a rotated token is reused, and limited to 90 days after the approval. Authorization-code reuse revokes tokens issued for that code.
 - **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009 and revokes the refresh family.
-- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. Optional TOTP can be enrolled in `/admin`; until then login stays password-only. The process will not start with a missing, default, or short password or cookie signing key. Login and TOTP attempts are rate-limited. Cookie POSTs require CSRF tokens. Redirect URIs must be exact matches and must be HTTPS or localhost.
+- **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. Optional TOTP can be enrolled in `/admin`; until then login stays password-only. The process will not start with a missing, default, or short password or cookie signing key. Login and TOTP attempts are rate-limited by visitor address, so set `CONAUTH_TRUSTED_PROXIES` to your reverse proxy if it is not on the same host. Changing the password ends every admin session. Cookie POSTs require CSRF tokens. Redirect URIs must be exact matches and must be HTTPS or localhost.
 - **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty. HTTPS deployments refuse it unless break-glass is set, and a configured token must name the MCP servers it can access.
+- **Request sizes** are limited: 64 KiB, and 4 MiB on `/mcp`.
+- **Shared servers.** All clients of a server id share one upstream process or session. ConAuth keeps their requests and cancellations apart, but anything the MCP server itself remembers is visible to all of them. Declare the server twice under different ids to separate clients.
 - **No token passthrough.** ConAuth validates the caller token, then talks to the upstream MCP server with its own process or configured headers.
 - **Audit log** records timestamp, client, server, tool, latency, and status. Tool arguments and secrets are not stored.
 - **Origin checks** on MCP endpoints reject unexpected browser Origins (DNS rebinding). Requests without an Origin header are allowed so cloud MCP clients can connect.
@@ -133,7 +135,8 @@ The login, consent, and admin pages are available in French and English. They fo
 - Optional TOTP enrollment and status
 - Live status of each MCP server and the tools it exposes
 - Registered OAuth clients, with one-click revoke
-- Active access-token sessions, with one-click revoke
+- Clients that still have access, including those that can only refresh it, with one-click revoke
+- A button that disconnects every client and every other admin browser
 - The audit log of tool calls
 
 ## Development

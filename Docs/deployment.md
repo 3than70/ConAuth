@@ -9,7 +9,7 @@ cp conauth.example.yaml conauth.yaml
 docker compose up -d
 ```
 
-`scripts/generate-env.sh` writes unique `CONAUTH_ADMIN_PASSWORD`, `CONAUTH_SECRET_KEY`, and `POSTGRES_PASSWORD` values into `.env` when those fields are empty or still placeholders. Compose refuses to start if the admin password or secret key is missing. The process itself also refuses to start unless both values are set, are not published defaults, and meet the length checks (admin password at least 12 characters, secret key at least 32).
+`scripts/generate-env.sh` writes unique `CONAUTH_ADMIN_PASSWORD`, `CONAUTH_SECRET_KEY`, and `POSTGRES_PASSWORD` values into `.env` when those fields are empty or still placeholders. The file is readable by its owner only. Compose refuses to start if the admin password or secret key is missing. The process itself also refuses to start unless both values are set, are not published defaults, and meet the length checks (admin password at least 12 characters, secret key at least 32).
 
 The documented local quickstart uses `CONAUTH_PUBLIC_URL=http://localhost:8080` and `CONAUTH_NON_PRODUCTION=true`. That mode keeps HTTP and non-Secure cookies working on localhost. Production must set `CONAUTH_NON_PRODUCTION=false` and an `https://` public URL. Do not publish container port 8080 without TLS in front.
 
@@ -68,13 +68,15 @@ Defined in `conauth/settings.py` and listed in `.env.example`:
 | `CONAUTH_HOST` / `CONAUTH_PORT` | `0.0.0.0` / `8080` | Bind address |
 | `CONAUTH_ACCESS_TOKEN_TTL` | `3600` | Access token seconds |
 | `CONAUTH_REFRESH_TOKEN_TTL` | 30 days | Refresh token seconds |
+| `CONAUTH_REFRESH_TOKEN_MAX_AGE` | 90 days | Longest time a client stays connected after one approval |
 | `CONAUTH_AUTH_CODE_TTL` | `60` | Authorization code seconds |
 | `CONAUTH_ALLOWED_ORIGINS` | empty | Extra MCP Origin allowlist |
 | `CONAUTH_NON_PRODUCTION` | false | Allows an HTTP public URL for local quickstart. Production must leave this false |
 | `CONAUTH_CIMD_ALLOW_HTTP` | false | Test-only CIMD over HTTP. Ignored unless non-production HTTP mode |
 | `CONAUTH_CIMD_ALLOW_PRIVATE` | false | Test-only CIMD to private hosts. Ignored unless non-production HTTP mode |
+| `CONAUTH_TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxies whose `X-Forwarded-For` is trusted, as addresses or networks. Compose adds the private networks |
 | `CONAUTH_LOGIN_IP_LIMIT` | `10` | `POST /login` attempts per IP per window |
-| `CONAUTH_LOGIN_GLOBAL_LIMIT` | `50` | `POST /login` attempts globally per window |
+| `CONAUTH_LOGIN_GLOBAL_LIMIT` | `50` | `POST /login` attempts per window before every attempt is slowed down. TOTP attempts are refused instead |
 | `CONAUTH_LOGIN_WINDOW_SECONDS` | `900` | Login rate-limit window |
 | `CONAUTH_LOGIN_LOCKOUT_FAILURES` | `5` | Failed passwords from one IP before lockout |
 | `CONAUTH_LOGIN_LOCKOUT_SECONDS` | `900` | Login lockout duration |
@@ -83,10 +85,11 @@ Defined in `conauth/settings.py` and listed in `.env.example`:
 | `CONAUTH_CIMD_FETCH_LIMIT` | `30` | CIMD fetches per window |
 | `CONAUTH_CIMD_FETCH_WINDOW_SECONDS` | `60` | CIMD fetch window |
 | `CONAUTH_DCR_IP_LIMIT` | `10` | `POST /register` attempts per IP per window |
-| `CONAUTH_DCR_GLOBAL_LIMIT` | `30` | `POST /register` attempts globally per window |
+| `CONAUTH_DCR_GLOBAL_LIMIT` | `300` | `POST /register` attempts globally per window |
 | `CONAUTH_DCR_WINDOW_SECONDS` | `3600` | DCR rate-limit window |
-| `CONAUTH_DCR_MAX_CLIENTS` | `50` | Maximum active registered clients |
-| `CONAUTH_UNUSED_CLIENT_TTL` | 7 days | Unused client expiry |
+| `CONAUTH_DCR_MAX_CLIENTS` | `200` | Registrations that can wait for an approval |
+| `CONAUTH_UNUSED_CLIENT_TTL` | 7 days | Expiry of registrations nobody approved |
+| `CONAUTH_MCP_MAX_BODY_BYTES` | 4 MiB | Largest request body on `/mcp`. Other endpoints accept 64 KiB |
 | `CONAUTH_MCP_SESSION_IDLE_SECONDS` | `1800` | Idle MCP session expiry |
 | `CONAUTH_ALLOW_SECRET_EXPANSION` | false | Allows YAML to expand ConAuth secret variables |
 | `POSTGRES_PASSWORD` | generated | Required for the Compose `postgres` profile |

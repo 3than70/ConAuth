@@ -66,7 +66,7 @@ Tokens and authorization codes are stored as SHA-256 hashes. The TOTP secret is 
 | `conauth/ratelimit.py` | Login, TOTP, DCR, and CIMD fetch limits |
 | `conauth/oauth/` | Authorization server |
 | `conauth/mcp/` | Bridge and Streamable HTTP |
-| `conauth/web/` | Templates, CSS, admin routes, CSRF, server-side sessions |
+| `conauth/web/` | Templates, CSS, admin routes, CSRF, body limits, server-side sessions |
 | `conauth/demo_mcp.py` | Bundled stdio demo server (`echo`, `add`, `ping`) |
 | `scripts/generate-env.sh` | Writes unique admin password, secret key, and Postgres password into `.env` |
 | `tests/` | Discovery, OAuth, CIMD, stdio, HTTP, admin, TOTP, security |
