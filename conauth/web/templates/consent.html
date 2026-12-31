@@ -12,9 +12,9 @@
   <p><strong>{{ t("Scopes") }}</strong><br>{{ params.scope }}</p>
   {% if client.stays_connected %}
   {% if refresh_hours >= 48 %}
-  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} days after its last use. You can revoke it from the admin page.", count=refresh_hours // 24) }}</p>
+  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} days after its last use and {maximum} days in total. You can revoke it from the admin page.", count=refresh_hours // 24, maximum=max_days) }}</p>
   {% else %}
-  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} hours after its last use. You can revoke it from the admin page.", count=refresh_hours) }}</p>
+  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} hours after its last use and {maximum} days in total. You can revoke it from the admin page.", count=refresh_hours, maximum=max_days) }}</p>
   {% endif %}
   {% endif %}
   {% if localhost_warning %}

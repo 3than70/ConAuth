@@ -90,14 +90,18 @@ FRENCH = {
     "Resource": "Ressource",
     "Scopes": "Portées",
     "Duration": "Durée",
-    "Stays connected without asking again, for up to {count} days after its last use. "
+    "Stays connected without asking again, for up to {count} days after its last use "
+    "and {maximum} days in total. "
     "You can revoke it from the admin page.": (
-        "Reste connectée sans nouvelle demande, jusqu’à {count} jours après sa dernière utilisation. "
+        "Reste connectée sans nouvelle demande, jusqu’à {count} jours après sa dernière utilisation "
+        "et {maximum} jours au total. "
         "Vous pouvez la révoquer depuis la page d’administration."
     ),
-    "Stays connected without asking again, for up to {count} hours after its last use. "
+    "Stays connected without asking again, for up to {count} hours after its last use "
+    "and {maximum} days in total. "
     "You can revoke it from the admin page.": (
-        "Reste connectée sans nouvelle demande, jusqu’à {count} heures après sa dernière utilisation. "
+        "Reste connectée sans nouvelle demande, jusqu’à {count} heures après sa dernière utilisation "
+        "et {maximum} jours au total. "
         "Vous pouvez la révoquer depuis la page d’administration."
     ),
     "This client uses a localhost redirect URI. Only approve if you started this login yourself.": (
@@ -155,7 +159,14 @@ FRENCH = {
     "No registered clients yet.": "Aucun client enregistré pour le moment.",
     "Active sessions": "Sessions actives",
     "Expires": "Expiration",
-    "No active access tokens.": "Aucun jeton d’accès actif.",
+    "Clients that can still reach a server, including those that renew their access later.": (
+        "Clients qui peuvent encore accéder à un serveur, y compris ceux qui renouvellent leur accès plus tard."
+    ),
+    "Disconnect everything": "Tout déconnecter",
+    "Every client will need a new approval. Other admin browsers are signed out.": (
+        "Chaque client devra être approuvé de nouveau. Les autres navigateurs administrateur sont déconnectés."
+    ),
+    "No active sessions.": "Aucune session active.",
     "Audit log": "Journal d’audit",
     "Tool calls only. Arguments and secrets are never stored.": (
         "Appels d’outils uniquement. Les arguments et les secrets ne sont jamais conservés."

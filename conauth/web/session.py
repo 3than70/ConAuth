@@ -6,6 +6,7 @@ from datetime import timedelta
 
 from fastapi import Request, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from sqlalchemy import update
 
 from conauth.crypto import hash_token, new_token
 from conauth.db import AdminSession, session_scope, utcnow
@@ -17,12 +18,17 @@ MAX_AGE = 60 * 60 * 12
 PENDING_MAX_AGE = 5 * 60
 
 
+def _password_bound(settings: Settings, salt: str) -> URLSafeTimedSerializer:
+    """The password is part of the signing key, so changing it ends every session."""
+    return URLSafeTimedSerializer(settings.secret_key, salt=f"{salt}:{hash_token(settings.admin_password)}")
+
+
 def _serializer(settings: Settings) -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(settings.secret_key, salt="conauth-admin")
+    return _password_bound(settings, "conauth-admin")
 
 
 def _pending_serializer(settings: Settings) -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(settings.secret_key, salt="conauth-login-pending")
+    return _password_bound(settings, "conauth-login-pending")
 
 
 def _aware(value):
@@ -96,6 +102,19 @@ def revoke_admin_session(request: Request) -> None:
         row = session.get(AdminSession, hash_token(session_id))
         if row is not None and row.revoked_at is None:
             row.revoked_at = now
+
+
+def revoke_other_admin_sessions(request: Request) -> None:
+    current = _session_id_from_cookie(request)
+    with session_scope() as session:
+        session.execute(
+            update(AdminSession)
+            .where(
+                AdminSession.revoked_at.is_(None),
+                AdminSession.session_id_hash != (hash_token(current) if current else ""),
+            )
+            .values(revoked_at=utcnow())
+        )
 
 
 def clear_admin_cookie(response: Response) -> None:

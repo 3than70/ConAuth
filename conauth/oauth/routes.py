@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from conauth.crypto import hash_secret, hash_token, new_token, pkce_s256
 from conauth.db import (
@@ -346,6 +346,7 @@ async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
     client, error = await _authorize_client(request, params)
     if client is None:
         return _authorize_error(request, error or "unknown client_id")
+    settings = _settings(request)
     localhost_warning = params["redirect_uri"].startswith("http://localhost") or params[
         "redirect_uri"
     ].startswith("http://127.0.0.1")
@@ -363,7 +364,8 @@ async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
             },
             "params": params,
             "localhost_warning": localhost_warning,
-            "refresh_hours": max(1, _settings(request).refresh_token_ttl // 3600),
+            "refresh_hours": max(1, min(settings.refresh_token_ttl, settings.refresh_token_max_age) // 3600),
+            "max_days": max(1, settings.refresh_token_max_age // 86400),
             "csrf_token": ensure_csrf_token(request),
         },
     )
@@ -447,6 +449,7 @@ def _issue_tokens(
     *,
     with_refresh: bool,
     family_id: str | None = None,
+    family_end=None,
 ) -> dict[str, Any]:
     access = new_token(32)
     family = family_id
@@ -455,6 +458,7 @@ def _issue_tokens(
     if with_refresh:
         refresh = new_token(32)
         family = family_id or new_token(12)
+        family_end = family_end or expiry(settings.refresh_token_max_age)
         session.add(
             RefreshToken(
                 token_hash=hash_token(refresh),
@@ -462,7 +466,7 @@ def _issue_tokens(
                 client_id=client_id,
                 scope=scope,
                 resource=resource,
-                expires_at=expiry(settings.refresh_token_ttl),
+                expires_at=min(expiry(settings.refresh_token_ttl), family_end),
             )
         )
     session.add(
@@ -584,6 +588,12 @@ async def token(request: Request) -> JSONResponse:
                 return _oauth_error("invalid_grant", "refresh token expired")
             if requested_resource and normalize_resource(requested_resource) != normalize_resource(row.resource):
                 return _oauth_error("invalid_target", "resource does not match refresh token")
+            approved_at = session.scalar(
+                select(func.min(RefreshToken.created_at)).where(RefreshToken.family_id == row.family_id)
+            )
+            family_end = _aware(approved_at) + timedelta(seconds=settings.refresh_token_max_age)
+            if family_end <= now:
+                return _oauth_error("invalid_grant", "refresh token expired")
             rotated = session.execute(
                 update(RefreshToken)
                 .where(
@@ -604,6 +614,7 @@ async def token(request: Request) -> JSONResponse:
                 row.resource,
                 with_refresh=True,
                 family_id=row.family_id,
+                family_end=family_end,
             )
             if "refresh_token" in tokens:
                 row.replaced_by = hash_token(tokens["refresh_token"])

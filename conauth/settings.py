@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     trusted_proxies: str = Field(default="127.0.0.1,::1", alias="CONAUTH_TRUSTED_PROXIES")
     access_token_ttl: int = Field(default=3600, alias="CONAUTH_ACCESS_TOKEN_TTL")
     refresh_token_ttl: int = Field(default=60 * 60 * 24 * 30, alias="CONAUTH_REFRESH_TOKEN_TTL")
+    refresh_token_max_age: int = Field(default=60 * 60 * 24 * 90, alias="CONAUTH_REFRESH_TOKEN_MAX_AGE")
     auth_code_ttl: int = Field(default=60, alias="CONAUTH_AUTH_CODE_TTL")
     allowed_origins: str = Field(default="", alias="CONAUTH_ALLOWED_ORIGINS")
     non_production: bool = Field(default=False, alias="CONAUTH_NON_PRODUCTION")
