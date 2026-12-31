@@ -76,9 +76,10 @@ FRENCH = {
     # Consent
     "Authorize application": "Autoriser l’application",
     "Authorize {name}": "Autoriser {name}",
-    "Unverified client. Approve only if you started this login and recognize the redirect domain.": (
-        "Client non vérifié. N’approuvez que si vous êtes à l’origine de cette connexion "
-        "et reconnaissez le domaine de redirection."
+    "Unverified client. The application chose its own name. "
+    "Approve only if you started this login and recognize the redirect domain.": (
+        "Client non vérifié. L’application a choisi elle-même son nom. "
+        "N’approuvez que si vous êtes à l’origine de cette connexion et reconnaissez le domaine de redirection."
     ),
     "This application wants to access one ConAuth MCP server.": (
         "Cette application demande l’accès à un serveur MCP de ConAuth."

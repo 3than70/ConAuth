@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -40,7 +40,6 @@ from conauth.oauth.helpers import (
     normalize_grant_types,
     normalize_resource,
     normalize_scope,
-    redirect_registrable_domain,
     redirect_uri_allowed,
     resource_url,
 )
@@ -359,7 +358,7 @@ async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
                 "client_id": client.client_id,
                 "client_name": client.client_name,
                 "registration_type": client.registration_type,
-                "registrable_domain": redirect_registrable_domain(params["redirect_uri"]),
+                "redirect_host": urlparse(params["redirect_uri"]).hostname,
                 "stays_connected": issues_refresh_token(client, params["scope"]),
             },
             "params": params,

@@ -10,7 +10,7 @@ import pytest
 from conauth.config import ConfigError, load_config
 from conauth.db import AuditEvent, McpSession, session_scope, utcnow
 from conauth.oauth.cimd import CimdError, _parse_document
-from conauth.oauth.helpers import redirect_uri_allowed, registrable_domain
+from conauth.oauth.helpers import redirect_uri_allowed
 from conauth.oauth.pkce import pkce_format_valid
 from conauth.settings import Settings, reset_settings
 from conauth.web.csrf import safe_login_next
@@ -47,7 +47,7 @@ def test_pkce_and_redirect_hardening() -> None:
     assert not redirect_uri_allowed("https://APP.example/callback")
     assert not redirect_uri_allowed("https://app.example:443/callback")
     assert not redirect_uri_allowed("https://app.example/../callback")
-    assert registrable_domain("login.app.example.co.uk") == "example.co.uk"
+    assert not redirect_uri_allowed("https://\u0441laude.ai/callback")  # Cyrillic first letter
 
 
 def test_login_csrf_and_next_from_authorize(client: TestClient) -> None:
@@ -588,6 +588,18 @@ def test_consent_shows_unverified_domain(client: TestClient) -> None:
     landing = client.get("/")
     assert "form-action 'self'" in landing.headers["content-security-policy"]
     assert "127.0.0.1:9876" not in landing.headers["content-security-policy"]
+
+
+def test_consent_shows_the_full_redirect_host(client: TestClient) -> None:
+    uri = "https://someone.github.io/callback"
+    registered = register_client(client, uri)
+    login_admin(client)
+    params = {
+        "response_type": "code", "client_id": registered["client_id"], "redirect_uri": uri,
+        "code_challenge": pkce_pair()[1], "code_challenge_method": "S256", "resource": "http://testserver/mcp/demo",
+    }
+    page = client.get("/authorize", params=params).text
+    assert "<code>someone.github.io</code>" in page
 
 
 class _JwtCimd(BaseHTTPRequestHandler):
