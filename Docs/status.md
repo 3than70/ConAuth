@@ -27,6 +27,7 @@ ConAuth v1 is a FastAPI app that:
 - Loads upstream MCP servers from `conauth.yaml`
 - Supervises stdio processes and proxies HTTP MCP servers
 - Exposes each server at `/mcp/{server_id}` over Streamable HTTP
+- Reopens the session of an HTTP MCP server that restarted, and keeps its status up to date
 - Runs a built-in OAuth 2.1 authorization server with PKCE, DCR, CIMD, refresh rotation, and audience checks
 - Serves login, consent, and an `/admin` dashboard
 - Optional TOTP after the admin password, enrolled in `/admin`
