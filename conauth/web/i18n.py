@@ -161,6 +161,7 @@ FRENCH = {
     "error": "erreur",
     "ok": "ok",
     "upstream failed to start": "le serveur amont n’a pas démarré",
+    "upstream unreachable": "le serveur amont est injoignable",
     "tools refresh failed": "échec de l’actualisation des outils",
     "stdio server failed to become ready": "le serveur stdio n’est pas devenu disponible",
     "stdio server failed": "échec du serveur stdio",

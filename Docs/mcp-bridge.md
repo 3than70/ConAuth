@@ -43,7 +43,11 @@ The bundled demo server is `python3 -m conauth.demo_mcp`. Tools: `echo`, `add`, 
 
 `conauth/mcp/http.py` posts JSON-RPC to the configured URL with `Accept: application/json, text/event-stream`. It stores the upstream `Mcp-Session-Id` and can parse JSON or SSE responses. Caller OAuth tokens are not forwarded. Upstream auth belongs in `headers`. Redirects are not followed. Upstream HTTP error bodies stay in server logs after redaction; clients receive a generic failure.
 
-If the upstream is down at startup, the server stays in `error` until a later request or admin refresh succeeds.
+All clients of a server id share one upstream session. When the upstream restarts and forgets that session, ConAuth opens a new one and sends the refused request once more, so clients do not need to reconnect. A lost session is a `404`, as the MCP specification requires, or a `400` whose body mentions the session or says the server is not initialized, as servers built on the official TypeScript SDK answer. Other failures, including timeouts and `5xx`, are never replayed, because the tool may already have run. State the upstream kept in the old session is lost.
+
+If the live upstream session refuses a second `initialize`, ConAuth answers the client with the result of its own `initialize`.
+
+Status is `error` when the upstream is down at startup, unreachable, answers `502` or `503`, or cannot open a session. It returns to `running` on the next request or admin refresh that succeeds.
 
 ## Streamable HTTP endpoint
 
@@ -59,7 +63,7 @@ If the upstream is down at startup, the server stays in `error` until a later re
 
 The bridge forwards only `initialize`, `notifications/initialized`, `notifications/cancelled`, `ping`, `tools/list`, and `tools/call`. Other methods return JSON-RPC method-not-found.
 
-Supported initialize protocol versions in `conauth/mcp/protocol.py`: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The bridge forwards the client method to the upstream; it does not rewrite the upstream initialize result except to restore the client JSON-RPC id.
+Supported initialize protocol versions in `conauth/mcp/protocol.py`: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`. The bridge forwards the client method to the upstream; it does not rewrite the upstream initialize result except to restore the client JSON-RPC id. See [HTTP upstream](#http-upstream) for the case where the upstream refuses a second `initialize`.
 
 A token must be issued for that exact `/mcp/{server_id}` resource.
 
