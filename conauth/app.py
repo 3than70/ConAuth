@@ -22,6 +22,7 @@ from conauth.oauth.routes import router as oauth_router
 from conauth.ratelimit import DualWindowLimiter, LoginGuard
 from conauth.settings import Settings, get_settings
 from conauth.web.admin import router as admin_router
+from conauth.web.bodylimit import BodyLimitMiddleware
 from conauth.web.csrf import attach_csrf_cookie, ensure_csrf_token
 from conauth.web.headers import apply_security_headers
 from conauth.web.i18n import language_context
@@ -72,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lockout_failures=settings.login_lockout_failures,
         lockout_seconds=settings.login_lockout_seconds,
         delay_base=settings.login_delay_base,
+        # Reached only after the correct password. A 6-digit code needs a hard limit.
+        global_blocks=True,
     )
     app.state.dcr_limiter = DualWindowLimiter(
         ip_limit=settings.dcr_ip_limit,
@@ -86,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         attach_csrf_cookie(request, response, settings)
         apply_security_headers(request, response)
         return response
+
+    app.add_middleware(BodyLimitMiddleware, mcp_limit=settings.mcp_max_body_bytes)
 
     static_dir = WEB_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)

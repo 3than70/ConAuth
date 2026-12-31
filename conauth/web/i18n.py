@@ -76,9 +76,10 @@ FRENCH = {
     # Consent
     "Authorize application": "Autoriser l’application",
     "Authorize {name}": "Autoriser {name}",
-    "Unverified client. Approve only if you started this login and recognize the redirect domain.": (
-        "Client non vérifié. N’approuvez que si vous êtes à l’origine de cette connexion "
-        "et reconnaissez le domaine de redirection."
+    "Unverified client. The application chose its own name. "
+    "Approve only if you started this login and recognize the redirect domain.": (
+        "Client non vérifié. L’application a choisi elle-même son nom. "
+        "N’approuvez que si vous êtes à l’origine de cette connexion et reconnaissez le domaine de redirection."
     ),
     "This application wants to access one ConAuth MCP server.": (
         "Cette application demande l’accès à un serveur MCP de ConAuth."
@@ -90,14 +91,18 @@ FRENCH = {
     "Resource": "Ressource",
     "Scopes": "Portées",
     "Duration": "Durée",
-    "Stays connected without asking again, for up to {count} days after its last use. "
+    "Stays connected without asking again, for up to {count} days after its last use "
+    "and {maximum} days in total. "
     "You can revoke it from the admin page.": (
-        "Reste connectée sans nouvelle demande, jusqu’à {count} jours après sa dernière utilisation. "
+        "Reste connectée sans nouvelle demande, jusqu’à {count} jours après sa dernière utilisation "
+        "et {maximum} jours au total. "
         "Vous pouvez la révoquer depuis la page d’administration."
     ),
-    "Stays connected without asking again, for up to {count} hours after its last use. "
+    "Stays connected without asking again, for up to {count} hours after its last use "
+    "and {maximum} days in total. "
     "You can revoke it from the admin page.": (
-        "Reste connectée sans nouvelle demande, jusqu’à {count} heures après sa dernière utilisation. "
+        "Reste connectée sans nouvelle demande, jusqu’à {count} heures après sa dernière utilisation "
+        "et {maximum} jours au total. "
         "Vous pouvez la révoquer depuis la page d’administration."
     ),
     "This client uses a localhost redirect URI. Only approve if you started this login yourself.": (
@@ -155,7 +160,14 @@ FRENCH = {
     "No registered clients yet.": "Aucun client enregistré pour le moment.",
     "Active sessions": "Sessions actives",
     "Expires": "Expiration",
-    "No active access tokens.": "Aucun jeton d’accès actif.",
+    "Clients that can still reach a server, including those that renew their access later.": (
+        "Clients qui peuvent encore accéder à un serveur, y compris ceux qui renouvellent leur accès plus tard."
+    ),
+    "Disconnect everything": "Tout déconnecter",
+    "Every client will need a new approval. Other admin browsers are signed out.": (
+        "Chaque client devra être approuvé de nouveau. Les autres navigateurs administrateur sont déconnectés."
+    ),
+    "No active sessions.": "Aucune session active.",
     "Audit log": "Journal d’audit",
     "Tool calls only. Arguments and secrets are never stored.": (
         "Appels d’outils uniquement. Les arguments et les secrets ne sont jamais conservés."
@@ -197,6 +209,8 @@ FRENCH = {
         "Le client_id CIMD ne doit pas contenir de segments de chemin « . » ou « .. »"
     ),
     "CIMD client_id is missing a host": "Le client_id CIMD ne contient pas d’hôte",
+    "CIMD client_id is too long": "Le client_id CIMD est trop long",
+    "CIMD client_id has an invalid port": "Le port du client_id CIMD n’est pas valide",
     "CIMD client_id resolved to a non-public address": "Le client_id CIMD pointe vers une adresse non publique",
     "CIMD client_id must not target localhost": "Le client_id CIMD ne doit pas cibler localhost",
     "CIMD client_id does not match document URL": "Le client_id CIMD ne correspond pas à l’URL du document",

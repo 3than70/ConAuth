@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -18,6 +19,8 @@ class McpManager:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
         self.upstreams: dict[str, Upstream] = {}
+        # (server, client session, client request id) -> id of the same request on the shared upstream
+        self._running: dict[tuple[str, str, str], int] = {}
 
     async def start(self) -> None:
         for server_id, server in self.config.mcp_servers.items():
@@ -62,7 +65,10 @@ class McpManager:
             upstream.last_error = "tools refresh failed"
         return upstream.tools
 
-    async def forward(self, server_id: str, message: dict[str, Any]) -> dict[str, Any] | None:
+    async def forward(
+        self, server_id: str, message: dict[str, Any], session_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """Send one client message upstream. session_id is the client's own session with ConAuth."""
         upstream = self.get(server_id)
         if upstream is None:
             raise KeyError(server_id)
@@ -86,12 +92,31 @@ class McpManager:
             return None
         params = message.get("params") if isinstance(message.get("params"), dict) else {}
         if "id" not in message:
+            if method == "notifications/cancelled":
+                # Clients pick their own ids, so the same number can be another client's request.
+                upstream_id = self._running.get(self._request_key(server_id, session_id, params.get("requestId")))
+                if upstream_id is None:
+                    return None
+                params = {**params, "requestId": upstream_id}
             await upstream.notify(method, params)
             return None
-        response = await upstream.request(method, params)
-        if "id" in message:
-            response = {**response, "id": message["id"]}
-        return response
+        key = self._request_key(server_id, session_id, message["id"])
+        sent: list[int] = []
+
+        def remember(upstream_id: int) -> None:
+            sent.append(upstream_id)
+            self._running[key] = upstream_id
+
+        try:
+            response = await upstream.request(method, params, remember)
+        finally:
+            if sent and self._running.get(key) == sent[-1]:
+                del self._running[key]
+        return {**response, "id": message["id"]}
+
+    @staticmethod
+    def _request_key(server_id: str, session_id: str | None, request_id: Any) -> tuple[str, str, str]:
+        return server_id, session_id or "", json.dumps(request_id)
 
     def _build(self, server_id: str, server: McpServerConfig) -> Upstream:
         if server.transport == "http":

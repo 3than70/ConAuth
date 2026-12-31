@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from conauth.crypto import constant_time_equals
-from conauth.db import AccessToken, AuditEvent, OAuthClient, RefreshToken, session_scope, utcnow
+from conauth.db import (
+    AccessToken,
+    AuditEvent,
+    AuthorizationCode,
+    OAuthClient,
+    RefreshToken,
+    session_scope,
+    utcnow,
+)
 from conauth.oauth.helpers import client_public_dict
 from conauth.oauth.routes import expire_unused_clients, revoke_refresh_family
+from conauth.ratelimit import client_ip
 from conauth.totp import (
     cancel_totp_enrollment,
     confirm_totp_enrollment,
@@ -23,7 +32,7 @@ from conauth.totp import (
     totp_status,
 )
 from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, validate_browser_post
-from conauth.web.session import is_admin_authenticated, pending_login_next
+from conauth.web.session import is_admin_authenticated, pending_login_next, revoke_other_admin_sessions
 
 router = APIRouter()
 
@@ -66,6 +75,30 @@ def _enroll_page(request: Request, secret: str, error: str | None = None, status
     )
 
 
+def _active_connections(session) -> list[dict[str, str]]:
+    """One row per approval that still gives access, including clients that can only refresh."""
+    now = utcnow()
+    connections: dict[str, dict[str, str]] = {}
+    # Refresh tokens come first: they show how long the client can really stay connected.
+    for model in (RefreshToken, AccessToken):
+        rows = session.scalars(
+            select(model).where(model.revoked_at.is_(None), model.expires_at > now).order_by(model.created_at.desc())
+        )
+        for row in rows:
+            family = row.family_id if isinstance(row, RefreshToken) else row.refresh_family
+            connections.setdefault(
+                family or row.token_hash,
+                {
+                    "token_hash": row.token_hash,
+                    "client_id": row.client_id,
+                    "resource": row.resource,
+                    "created_at": row.created_at.isoformat(),
+                    "expires_at": row.expires_at.isoformat(timespec="minutes"),
+                },
+            )
+    return sorted(connections.values(), key=lambda item: item["created_at"], reverse=True)
+
+
 async def _admin_dashboard(request: Request, error: str | None = None) -> HTMLResponse:
     expire_unused_clients(request.app.state.settings)
     manager = request.app.state.manager
@@ -77,30 +110,7 @@ async def _admin_dashboard(request: Request, error: str | None = None) -> HTMLRe
             client_public_dict(row)
             for row in session.scalars(select(OAuthClient).order_by(OAuthClient.created_at.desc()))
         ]
-        tokens = session.scalars(
-            select(AccessToken)
-            .where(AccessToken.revoked_at.is_(None))
-            .order_by(AccessToken.created_at.desc())
-        ).all()
-        now = utcnow()
-        sessions = []
-        for row in tokens:
-            expires = row.expires_at
-            if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=now.tzinfo)
-            if expires <= now:
-                continue
-            sessions.append(
-                {
-                    "token_hash": row.token_hash,
-                    "client_id": row.client_id,
-                    "resource": row.resource,
-                    "scope": row.scope,
-                    "created_at": row.created_at.isoformat() if row.created_at else "",
-                    "expires_at": row.expires_at.isoformat() if row.expires_at else "",
-                    "family": row.refresh_family or "",
-                }
-            )
+        sessions = _active_connections(session)
         events = session.scalars(
             select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(100)
         ).all()
@@ -178,7 +188,7 @@ async def totp_confirm(request: Request) -> HTMLResponse | RedirectResponse:
     if secret is None:
         return _admin_redirect()
     guard = request.app.state.totp_guard
-    ip = request.client.host if request.client and request.client.host else "unknown"
+    ip = client_ip(request)
     retry_after = guard.retry_after(ip)
     if retry_after is not None:
         response = _enroll_page(request, secret, "Too many attempts", 429)
@@ -234,7 +244,7 @@ async def totp_disable(request: Request) -> HTMLResponse | RedirectResponse:
     password = str(form.get("password") or "")
     code = str(form.get("code") or "")
     guard = request.app.state.totp_guard
-    ip = request.client.host if request.client and request.client.host else "unknown"
+    ip = client_ip(request)
     retry_after = guard.retry_after(ip)
     if retry_after is not None:
         response = await _admin_dashboard(request, error="Too many attempts")
@@ -271,6 +281,11 @@ async def revoke_client(request: Request) -> RedirectResponse:
         client = session.get(OAuthClient, client_id)
         if client:
             client.revoked_at = now
+        session.execute(
+            update(AuthorizationCode)
+            .where(AuthorizationCode.client_id == client_id, AuthorizationCode.used_at.is_(None))
+            .values(used_at=now)
+        )
         for row in session.scalars(select(AccessToken).where(AccessToken.client_id == client_id)):
             row.revoked_at = now
         for row in session.scalars(select(RefreshToken).where(RefreshToken.client_id == client_id)):
@@ -291,4 +306,23 @@ async def revoke_session(request: Request, token_hash: str) -> RedirectResponse:
         if token:
             token.revoked_at = now
             revoke_refresh_family(session, token.refresh_family, now)
+        refresh = session.get(RefreshToken, token_hash)
+        if refresh:
+            revoke_refresh_family(session, refresh.family_id, now)
     return RedirectResponse("/admin", status_code=303)
+
+
+@router.post("/admin/disconnect-all")
+async def disconnect_all(request: Request) -> RedirectResponse:
+    if not is_admin_authenticated(request):
+        return _admin_redirect()
+    form = await request.form()
+    if not validate_browser_post(request, str(form.get(CSRF_FIELD) or "")):
+        return _admin_redirect()
+    now = utcnow()
+    with session_scope() as session:
+        for model in (AccessToken, RefreshToken):
+            session.execute(update(model).where(model.revoked_at.is_(None)).values(revoked_at=now))
+        session.execute(update(AuthorizationCode).where(AuthorizationCode.used_at.is_(None)).values(used_at=now))
+    revoke_other_admin_sessions(request)
+    return _admin_redirect()

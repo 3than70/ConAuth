@@ -123,11 +123,11 @@ Startup refuses a missing, published-default, or short `CONAUTH_ADMIN_PASSWORD` 
 
 ### H1 — CIMD fetch
 
-CIMD fetches resolve DNS, reject non-global addresses including CGNAT `100.64.0.0/10`, pin the connection with TLS hostname verification, re-check the peer, stream-cap the body at 64 KiB, require JSON, ignore environment proxies, and rate-limit fetches. `CONAUTH_CIMD_ALLOW_HTTP` and `CONAUTH_CIMD_ALLOW_PRIVATE` apply only when `CONAUTH_NON_PRODUCTION=true` and the public URL is HTTP.
+CIMD documents are fetched only for a signed-in admin. Fetches resolve DNS, reject non-global addresses including CGNAT `100.64.0.0/10`, pin the connection with TLS hostname verification, re-check the peer, stream-cap the body at 64 KiB, require JSON, ignore environment proxies, and rate-limit fetches. `CONAUTH_CIMD_ALLOW_HTTP` and `CONAUTH_CIMD_ALLOW_PRIVATE` apply only when `CONAUTH_NON_PRODUCTION=true` and the public URL is HTTP.
 
 ### H2 — login rate limit
 
-`POST /login` is rate-limited by IP and globally, with progressive delay and lockout. Password compare hashes both sides so length is not leaked.
+`POST /login` is rate-limited by IP, with progressive delay and lockout. The global limit slows password attempts down and must not refuse them, or anyone could lock the admin out. Password compare hashes both sides so length is not leaked.
 
 ### Optional TOTP
 

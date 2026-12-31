@@ -40,7 +40,7 @@ The Critical and High fixes on main:
 
 - Startup refuses a missing, published-default, or short `CONAUTH_ADMIN_PASSWORD` (at least 12 characters) or `CONAUTH_SECRET_KEY` (at least 32 characters). `.env.example` leaves those fields empty. `scripts/generate-env.sh` writes unique values. Compose requires both variables.
 - CIMD fetches resolve DNS, reject non-global addresses including CGNAT `100.64.0.0/10`, pin the connection with TLS hostname verification, re-check the peer, stream-cap the body at 64 KiB, require JSON, ignore environment proxies, and rate-limit fetches. `CONAUTH_CIMD_ALLOW_HTTP` and `CONAUTH_CIMD_ALLOW_PRIVATE` apply only when `CONAUTH_NON_PRODUCTION=true` and the public URL is HTTP.
-- `POST /login` is rate-limited by IP and globally, with progressive delay and lockout. Password compare hashes both sides so length is not leaked.
+- `POST /login` is rate-limited by IP, with progressive delay and lockout, and slowed down globally. Password compare hashes both sides so length is not leaked.
 - `CONAUTH_STATIC_TOKEN` is unset by default. HTTPS public URLs refuse it unless `CONAUTH_STATIC_TOKEN_BREAK_GLASS=true`. When set, `CONAUTH_STATIC_TOKEN_SERVERS` must name allowed MCP servers. Use is audited as `static_token`. The token value is not logged.
 - stdio children get a reduced environment, an isolated `HOME`/`TMPDIR`/working directory, best-effort Linux landlock, and a privilege drop to `conauth-mcp` or `nobody` when the parent is root. Configured MCP commands remain part of the trusted computing base.
 
@@ -48,7 +48,7 @@ The Medium and Low fixes on main:
 
 - Cookie-authenticated POSTs require a CSRF token. A present Origin or Referer must match `CONAUTH_PUBLIC_URL`. Login, consent, and admin send `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 - Login `next` accepts only `/admin` or a local `/authorize?...` path. After login from authorize, the browser returns to that authorize URL.
-- DCR is rate-limited and capped. Consent marks clients unverified and shows the redirect registrable domain. Redirect URIs with userinfo, backslashes, or non-canonical forms are rejected. Stored grant types are enforced at `/token`.
+- DCR is rate-limited, and a new registration replaces the oldest unapproved one. Consent marks clients unverified and shows the full redirect host. Redirect URIs with userinfo, backslashes, or non-canonical forms are rejected. Stored grant types are enforced at `/token`.
 - `resource` is required and must be one `/mcp/{server_id}`. The public URL and `/mcp` are no longer token wildcards.
 - Authorization-code reuse revokes tokens issued for that code. Code consume and refresh rotation are atomic. PKCE challenge format is checked at authorize. Revoking an access token also revokes its refresh family.
 - MCP sessions are bound to the creating client id and token hash. Idle sessions expire.
@@ -90,6 +90,17 @@ Documentation on main:
 
 - `Docs/use-cases.md` describes practical cases where ConAuth helps. ConAuth does not provide the MCP server. It exposes and protects an MCP server the operator already runs. The page covers a local project-files MCP used from Claude, a small team notes server, and trying an MCP tool from ChatGPT without an external identity provider. A built-in MCP server is noted as a later idea, separate from the bridge.
 
+Hardening before a public deployment:
+
+- Request bodies and registrations are limited in size.
+- Anonymous requests cannot trigger a CIMD fetch, store a CIMD client, or lock the admin out.
+- DNS lookups do not block other requests.
+- A large message from a stdio server fails one call, not the server.
+- Cancellations are scoped to the client that sent the request.
+- MCP processes cannot read ConAuth's working directory when landlock is available.
+- Revoking a CIMD client voids its unused codes and requires a new approval.
+- Access ends 90 days after an approval, is listed in `/admin` until then, and can be ended for every client at once.
+
 ## Verification
 
 Local, on this TOTP change:
@@ -121,7 +132,7 @@ Chrome verification recorded with the merged fix:
 - CIMD clients are treated as public clients. A document that offers only `private_key_jwt` is rejected until verification exists.
 - GET SSE is a keepalive stream, not resumable.
 - Legacy HTTP+SSE transport is not implemented.
-- One stdio process is shared by every client of that server id.
+- One stdio process, or one HTTP session, is shared by every client of that server id. State kept by the MCP server is visible to all of them.
 - The process refuses to start unless `CONAUTH_ADMIN_PASSWORD` and `CONAUTH_SECRET_KEY` are unique and long enough.
 - `CONAUTH_STATIC_TOKEN` is unset by default. When set it must name allowed servers, and HTTPS public URLs refuse it unless break-glass is enabled.
 - stdio children get an isolated HOME and working directory. The default Docker image runs ConAuth as non-root `conauth`, so those children still share that uid. Landlock is best-effort and is skipped when the kernel does not support it. Full OS-user isolation needs a runtime that can drop privileges.

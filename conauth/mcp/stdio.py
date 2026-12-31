@@ -9,6 +9,8 @@ import os
 import pwd
 import sys
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,8 @@ from conauth.redact import redact_text
 logger = logging.getLogger("conauth.stdio")
 
 SAFE_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+# One JSON-RPC message is one line. asyncio stops at 64 KiB by default.
+MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 MCP_USER_NAMES = ("conauth-mcp", "nobody")
 
 
@@ -56,20 +60,79 @@ def _mcp_ids() -> tuple[int, int] | None:
     return None
 
 
-def _landlock_restrict(writable: list[str]) -> None:
-    """Best-effort Linux landlock: allow system runtime paths and the child workdir."""
+_SYSTEM_PATHS = ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/opt", "/proc", "/dev", "/sys")
+_READ_FILE = (1 << 0) | (1 << 2)  # execute, read_file
+_READ_DIR = 1 << 3
+_WRITE_FILE = 1 << 1
+
+
+@dataclass(frozen=True)
+class ChildAccess:
+    """What landlock lets an MCP process reach."""
+
+    read: list[str]
+    names_only: list[str]
+    files: list[str]
+    write: list[str]
+
+
+def child_access(config: McpServerConfig, workdir: str) -> ChildAccess:
+    """Allow runtime paths, but not the files next to ConAuth: .env, conauth.yaml, and the database.
+
+    Landlock rules cover a whole tree and cannot exclude a part of it. A directory that contains
+    ConAuth's working directory is therefore opened child by child.
+    """
+    private = {Path.cwd().resolve()}
+    entries = [Path(entry).resolve() for entry in sys.path if entry]
+    private.update(entry for entry in entries if (entry / ".env").is_file())
+    read: list[str] = []
+    names_only: list[str] = []
+
+    def allow(path: Path) -> None:
+        if path in private:
+            # Python must list a directory to import a package from it.
+            names_only.append(str(path))
+        elif any(item.is_relative_to(path) for item in private):
+            names_only.append(str(path))
+            for child in path.iterdir():
+                if not child.is_symlink():
+                    allow(child)
+        else:
+            read.append(str(path))
+
+    prefixes = [Path(prefix).resolve() for prefix in (sys.prefix, sys.base_prefix, sys.exec_prefix)]
+    for path in dict.fromkeys([*map(Path, _SYSTEM_PATHS), *prefixes, *entries]):
+        if path.exists():
+            allow(path)
+    read.append(str(Path(__file__).resolve().parents[1]))
+    files = [item for item in (config.command or "", *config.args) if item.startswith("/") and os.path.isfile(item)]
+    return ChildAccess(read, names_only, files, [workdir, *([config.cwd] if config.cwd else [])])
+
+
+def _libc() -> Any:
     if sys.platform != "linux":
-        return
+        return None
     try:
-        import ctypes
         import ctypes.util
     except ImportError:
-        return
+        return None
+    name = ctypes.util.find_library("c")
+    return ctypes.CDLL(name, use_errno=True) if name else None
 
-    libc_name = ctypes.util.find_library("c")
-    if not libc_name:
+
+def landlock_abi() -> int:
+    """Return the kernel's landlock version, or 0 when it is unavailable."""
+    libc = _libc()
+    return max(0, libc.syscall(444, None, 0, 1)) if libc is not None else 0
+
+
+def _landlock_restrict(access: ChildAccess) -> None:
+    """Best-effort Linux landlock."""
+    libc = _libc()
+    if libc is None:
         return
-    libc = ctypes.CDLL(libc_name, use_errno=True)
+    import ctypes
+
     sys_create = 444
     sys_add = 445
     sys_restrict = 446
@@ -82,58 +145,51 @@ def _landlock_restrict(writable: list[str]) -> None:
     class PathBeneathAttr(ctypes.Structure):
         _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
-    read_exec = (1 << 0) | (1 << 2) | (1 << 3)  # execute, read_file, read_dir
-    write_extra = (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 12) | (1 << 13) | (1 << 14)
-    handled = read_exec | write_extra
+    read_exec = _READ_FILE | _READ_DIR
+    handled = read_exec | _WRITE_FILE | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 12)
+    # The kernel refuses the whole ruleset if it contains a right it does not know.
+    abi = landlock_abi()
+    if abi >= 2:
+        handled |= 1 << 13
+    if abi >= 3:
+        handled |= 1 << 14
     attr = RulesetAttr(handled)
     ruleset_fd = libc.syscall(sys_create, ctypes.byref(attr), ctypes.sizeof(attr), 0)
     if ruleset_fd < 0:
         return
 
-    def add_path(path: str, access: int) -> None:
+    def add_path(path: str, allowed: int) -> None:
         try:
             fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
         except OSError:
             return
         try:
-            rule = PathBeneathAttr(access, fd)
+            if not os.path.isdir(path):
+                allowed &= _READ_FILE | _WRITE_FILE
+            rule = PathBeneathAttr(allowed, fd)
             libc.syscall(sys_add, ruleset_fd, 1, ctypes.byref(rule), 0)
         finally:
             os.close(fd)
 
-    read_paths = [
-        "/usr",
-        "/lib",
-        "/lib64",
-        "/bin",
-        "/sbin",
-        "/etc",
-        "/opt",
-        "/proc",
-        "/dev",
-        "/sys",
-        sys.prefix,
-        sys.base_prefix,
-        sys.exec_prefix,
-        *sys.path,
-    ]
-    for path in read_paths:
-        if os.path.exists(path):
-            add_path(path, read_exec | (1 << 1) if path == "/dev" else read_exec)
-    for path in writable:
-        if path and os.path.exists(path):
-            add_path(path, handled)
+    for path in access.read:
+        add_path(path, read_exec | _WRITE_FILE if path == "/dev" else read_exec)
+    for path in access.names_only:
+        add_path(path, _READ_DIR)
+    for path in access.files:
+        add_path(path, _READ_FILE)
+    for path in access.write:
+        add_path(path, handled)
     libc.syscall(sys_restrict, ruleset_fd, 0)
     os.close(ruleset_fd)
 
 
-def child_preexec(writable: list[str]) -> None:
+def child_preexec(access: ChildAccess) -> None:
     ids = _mcp_ids()
     if ids is not None:
         uid, gid = ids
         os.setgid(gid)
         os.setuid(uid)
-    _landlock_restrict(writable)
+    _landlock_restrict(access)
 
 
 class StdioUpstream:
@@ -159,6 +215,10 @@ class StdioUpstream:
 
     async def start(self) -> None:
         self._stopped.clear()
+        if not landlock_abi():
+            logger.warning(
+                "landlock is unavailable: MCP server %s can read every file that ConAuth can", self.server_id
+            )
         self._supervisor_task = asyncio.create_task(self._supervise(), name=f"stdio-{self.server_id}")
         try:
             await asyncio.wait_for(self._ready.wait(), timeout=15)
@@ -177,10 +237,13 @@ class StdioUpstream:
                 pass
         self.status = "stopped"
 
-    async def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def request(
+        self, method: str, params: dict[str, Any] | None = None, on_id: Callable[[int], None] | None = None
+    ) -> dict[str, Any]:
+        """Send a request. on_id receives the id the server sees, which a cancellation must name."""
         if not self._ready.is_set():
             raise RuntimeError(f"MCP server '{self.server_id}' is not ready")
-        return await self._rpc(method, params or {})
+        return await self._rpc(method, params or {}, on_id)
 
     async def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
@@ -193,13 +256,12 @@ class StdioUpstream:
             try:
                 await self._spawn_and_init()
                 self._backoff = 0.5
-                assert self.proc is not None
-                await self.proc.wait()
+                returncode = await self._wait_until_unusable()
                 if self._stopped.is_set():
                     break
                 self.status = "restarting"
                 self.last_error = "process exited"
-                logger.warning("%s exited (%s); restarting", self.server_id, self.proc.returncode)
+                logger.warning("%s exited (%s); restarting", self.server_id, returncode)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -213,6 +275,18 @@ class StdioUpstream:
             await asyncio.sleep(self._backoff)
             self._backoff = min(self._backoff * 2, 8)
 
+    async def _wait_until_unusable(self) -> int | None:
+        """Return when the process exits or stops being readable, whichever comes first."""
+        proc, reader = self.proc, self._reader_task
+        assert proc is not None and reader is not None
+        exited = asyncio.create_task(proc.wait())
+        try:
+            await asyncio.wait({exited, reader}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({exited}, timeout=1)
+            return proc.returncode
+        finally:
+            exited.cancel()
+
     def _child_cwd(self) -> str:
         if self.config.cwd:
             return self.config.cwd
@@ -224,9 +298,7 @@ class StdioUpstream:
         assert self.config.command is not None
         workdir = str(self._workdir)
         cwd = self._child_cwd()
-        writable = [workdir]
-        if self.config.cwd:
-            writable.append(self.config.cwd)
+        access = child_access(self.config, workdir)
         self.proc = await asyncio.create_subprocess_exec(
             self.config.command,
             *self.config.args,
@@ -235,7 +307,8 @@ class StdioUpstream:
             stderr=asyncio.subprocess.PIPE,
             env=isolated_env(self.config.env, workdir),
             cwd=cwd,
-            preexec_fn=lambda: child_preexec(writable),
+            limit=MAX_MESSAGE_BYTES,
+            preexec_fn=lambda: child_preexec(access),
         )
         self._reader_task = asyncio.create_task(self._read_loop())
         self._stderr_task = asyncio.create_task(self._stderr_loop())
@@ -257,9 +330,13 @@ class StdioUpstream:
         self.last_error = ""
         self._ready.set()
 
-    async def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _rpc(
+        self, method: str, params: dict[str, Any], on_id: Callable[[int], None] | None = None
+    ) -> dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
+        if on_id is not None:
+            on_id(req_id)
         loop = asyncio.get_running_loop()
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[req_id] = future
@@ -280,7 +357,12 @@ class StdioUpstream:
     async def _read_loop(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
         while True:
-            line = await self.proc.stdout.readline()
+            try:
+                line = await self.proc.stdout.readline()
+            except ValueError:
+                # readline() dropped what it had buffered. The rest of the line is skipped as non-JSON.
+                logger.warning("%s sent a message over %s bytes", self.server_id, MAX_MESSAGE_BYTES)
+                continue
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").strip()
@@ -299,7 +381,10 @@ class StdioUpstream:
                 self._dispatch(message)
 
     def _dispatch(self, message: dict[str, Any]) -> None:
+        # Requests from the server use its own ids, which can match one of ours.
         req_id = message.get("id")
+        if "method" in message or not isinstance(req_id, int):
+            return
         future = self._pending.get(req_id)
         if future and not future.done():
             future.set_result(message)
@@ -307,7 +392,10 @@ class StdioUpstream:
     async def _stderr_loop(self) -> None:
         assert self.proc is not None and self.proc.stderr is not None
         while True:
-            line = await self.proc.stderr.readline()
+            try:
+                line = await self.proc.stderr.readline()
+            except ValueError:
+                continue
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").rstrip()

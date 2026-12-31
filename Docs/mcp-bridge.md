@@ -29,10 +29,11 @@ The alias `servers:` is accepted in place of `mcp_servers:`.
 
 - Environment is limited to `PATH`, locale, `TZ`, an isolated `HOME`/`TMPDIR` for that server, plus the configured `env` map. The ConAuth user's `HOME` is not passed through. Other host variables, including `CONAUTH_*` secrets, are not inherited. `PYTHONPATH` is set from the ConAuth interpreter so `python -m` servers can still import installed packages.
 - The default working directory is a private per-server directory under the process temp dir, mode `0700`. A YAML `cwd` overrides that path.
-- If the ConAuth process is root, the child drops to `conauth-mcp` or `nobody` when that user exists. On Linux the child also applies a best-effort landlock ruleset that allows runtime paths and the work directory.
+- If the ConAuth process is root, the child drops to `conauth-mcp` or `nobody` when that user exists. On Linux the child also applies a best-effort landlock ruleset that allows runtime paths, the work directory, and files named by an absolute path in `command` or `args`. ConAuth's own working directory is left out, because it can hold `.env`, `conauth.yaml`, and the database. A server that needs other files next to its script needs a `cwd`. ConAuth logs a warning when the kernel has no landlock.
 - On start it sends `initialize`, `notifications/initialized`, and `tools/list`.
-- If the process exits, the supervisor restarts it with backoff from 0.5s to 8s.
-- JSON-RPC ids from HTTP clients are rewritten to upstream ids, then restored on the response.
+- If the process exits or closes its output, the supervisor restarts it with backoff from 0.5s to 8s.
+- JSON-RPC ids from HTTP clients are rewritten to upstream ids, then restored on the response. A cancellation is forwarded only for a request of the same client session.
+- A message can be up to 16 MiB. A larger one is dropped and only that call fails.
 - Child stderr is redacted and logged at debug. It is not copied into client errors or admin `last_error`.
 
 Configured MCP commands are part of the trusted computing base. Environment filtering and the extra isolation above reduce accidental secret inheritance. They do not make an untrusted third-party server safe.
@@ -43,7 +44,7 @@ The bundled demo server is `python3 -m conauth.demo_mcp`. Tools: `echo`, `add`, 
 
 `conauth/mcp/http.py` posts JSON-RPC to the configured URL with `Accept: application/json, text/event-stream`. It stores the upstream `Mcp-Session-Id` and can parse JSON or SSE responses. Caller OAuth tokens are not forwarded. Upstream auth belongs in `headers`. Redirects are not followed. Upstream HTTP error bodies stay in server logs after redaction; clients receive a generic failure.
 
-All clients of a server id share one upstream session. When the upstream restarts and forgets that session, ConAuth opens a new one and sends the refused request once more, so clients do not need to reconnect. A lost session is a `404`, as the MCP specification requires, or a `400` whose body mentions the session or says the server is not initialized, as servers built on the official TypeScript SDK answer. Other failures, including timeouts and `5xx`, are never replayed, because the tool may already have run. State the upstream kept in the old session is lost.
+All clients of a server id share one upstream session. When the upstream restarts and forgets that session, ConAuth opens a new one and sends the refused request once more, so clients do not need to reconnect. A lost session is a `404`, as the MCP specification requires, or a `400` whose body mentions the session or says the server is not initialized, as servers built on the official TypeScript SDK answer. After such a `400`, ConAuth first checks with a `ping` that the session is really gone, because the text may quote what one client sent. Other failures, including timeouts and `5xx`, are never replayed, because the tool may already have run. State the upstream kept in the old session is lost.
 
 If the live upstream session refuses a second `initialize`, ConAuth answers the client with the result of its own `initialize`.
 

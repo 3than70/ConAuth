@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 from datetime import timedelta
 from typing import Any
@@ -19,21 +18,6 @@ DEFAULT_SCOPES = ["mcp:tools", "offline_access"]
 ALLOWED_SCOPES = set(DEFAULT_SCOPES)
 SUPPORTED_GRANT_TYPES = ("authorization_code", "refresh_token")
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
-MULTI_PART_SUFFIXES = {
-    "co.uk",
-    "org.uk",
-    "ac.uk",
-    "gov.uk",
-    "com.au",
-    "net.au",
-    "org.au",
-    "co.jp",
-    "com.br",
-    "co.nz",
-    "com.cn",
-    "co.in",
-    "com.sg",
-}
 
 
 def issuer(settings: Settings) -> str:
@@ -108,7 +92,8 @@ def normalize_grant_types(raw: Any, *, ignore_unsupported: bool = False) -> list
 
 
 def redirect_uri_allowed(uri: str) -> bool:
-    if not uri or uri != uri.strip() or "\\" in uri or any(ch.isspace() for ch in uri):
+    # A URI is ASCII. An international host must use its xn-- form, which the consent page then shows.
+    if not uri or not uri.isascii() or uri != uri.strip() or "\\" in uri or any(ch.isspace() for ch in uri):
         return False
     parsed = urlparse(uri)
     if parsed.fragment or parsed.username or parsed.password:
@@ -133,30 +118,6 @@ def redirect_uri_allowed(uri: str) -> bool:
     if parsed.scheme == "https":
         return True
     return host in LOOPBACK_HOSTS
-
-
-def registrable_domain(host: str) -> str:
-    value = (host or "").lower().rstrip(".")
-    if not value:
-        return ""
-    if value in LOOPBACK_HOSTS:
-        return value
-    try:
-        ipaddress.ip_address(value)
-        return value
-    except ValueError:
-        pass
-    parts = [part for part in value.split(".") if part]
-    if len(parts) < 2:
-        return value
-    last_two = ".".join(parts[-2:])
-    if last_two in MULTI_PART_SUFFIXES and len(parts) >= 3:
-        return ".".join(parts[-3:])
-    return last_two
-
-
-def redirect_registrable_domain(uri: str) -> str:
-    return registrable_domain(urlparse(uri).hostname or "")
 
 
 def normalize_scope(scope: str | None) -> str:

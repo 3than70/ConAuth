@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from conauth.crypto import hash_secret, hash_token, new_token, pkce_s256
 from conauth.db import (
@@ -21,7 +21,14 @@ from conauth.db import (
     session_scope,
     utcnow,
 )
-from conauth.oauth.cimd import CimdError, is_cimd_client_id, redirect_registered, resolve_client, validate_client_id_url
+from conauth.oauth.cimd import (
+    CimdError,
+    approve_client,
+    is_cimd_client_id,
+    redirect_registered,
+    resolve_client,
+    validate_client_id_url,
+)
 from conauth.oauth.helpers import (
     DEFAULT_SCOPES,
     authenticate_client,
@@ -33,12 +40,11 @@ from conauth.oauth.helpers import (
     normalize_grant_types,
     normalize_resource,
     normalize_scope,
-    parse_redirect_uris,
-    redirect_registrable_domain,
     redirect_uri_allowed,
     resource_url,
 )
 from conauth.oauth.pkce import pkce_format_valid
+from conauth.ratelimit import client_ip
 from conauth.totp import totp_is_enabled, verify_totp_or_recovery
 from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, safe_login_next, validate_browser_post
 from conauth.web.headers import consent_csp
@@ -50,6 +56,9 @@ from conauth.web.session import (
 )
 
 router = APIRouter()
+
+MAX_REDIRECT_URIS = 20
+MAX_REDIRECT_URI_LENGTH = 2048
 
 
 def _settings(request: Request):
@@ -103,12 +112,6 @@ def _server_ids(request: Request) -> set[str]:
     return set(request.app.state.manager.config.mcp_servers)
 
 
-def _client_ip(request: Request) -> str:
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
-
-
 def _csrf_from_form(form: dict[str, Any]) -> str:
     return str(form.get(CSRF_FIELD) or "")
 
@@ -150,19 +153,31 @@ def revoke_code_issuance(session, row: AuthorizationCode, now) -> None:
 
 def expire_unused_clients(settings) -> None:
     now = utcnow()
-    cutoff = now - timedelta(seconds=settings.unused_client_ttl)
+    unapproved = now - timedelta(seconds=settings.unused_client_ttl)
+    # An approved client can refresh its access until the refresh token expires.
+    idle = now - timedelta(seconds=max(settings.unused_client_ttl, settings.refresh_token_ttl))
     with session_scope() as session:
-        rows = session.scalars(select(OAuthClient).where(OAuthClient.revoked_at.is_(None))).all()
-        for row in rows:
-            last = row.last_used_at or row.created_at
-            if last is None:
-                continue
-            if _aware(last) <= cutoff:
-                row.revoked_at = now
-        expired_cache = session.scalars(select(CimdCache)).all()
-        for cache in expired_cache:
-            if _aware(cache.expires_at) <= now:
-                session.delete(cache)
+        session.execute(
+            delete(OAuthClient).where(OAuthClient.last_used_at.is_(None), OAuthClient.created_at <= unapproved)
+        )
+        session.execute(
+            update(OAuthClient)
+            .where(OAuthClient.revoked_at.is_(None), OAuthClient.last_used_at <= idle)
+            .values(revoked_at=now)
+        )
+        session.execute(delete(CimdCache).where(CimdCache.expires_at <= now))
+
+
+def _make_room_for_client(session, limit: int) -> None:
+    """Drop the oldest registrations nobody approved, so a flood cannot block new ones."""
+    waiting = (
+        select(OAuthClient.client_id)
+        .where(OAuthClient.last_used_at.is_(None), OAuthClient.registration_type == "dcr")
+        .order_by(OAuthClient.created_at.desc())
+        .offset(max(limit - 1, 0))
+    )
+    for client_id in session.scalars(waiting).all():
+        session.execute(delete(OAuthClient).where(OAuthClient.client_id == client_id))
 
 
 @router.get("/.well-known/oauth-authorization-server")
@@ -195,11 +210,9 @@ async def protected_resource_metadata_path(request: Request, path: str) -> JSONR
 @router.post("/register")
 async def register_client(request: Request) -> JSONResponse:
     settings = _settings(request)
-    expire_unused_clients(settings)
-    limiter = request.app.state.dcr_limiter
-    ip = _client_ip(request)
-    if not limiter.allow(ip):
+    if not request.app.state.dcr_limiter.allow(client_ip(request)):
         return _oauth_error("temporarily_unavailable", "registration rate limit exceeded", 429)
+    expire_unused_clients(settings)
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
@@ -209,8 +222,10 @@ async def register_client(request: Request) -> JSONResponse:
     redirect_uris = body.get("redirect_uris") or []
     if not isinstance(redirect_uris, list) or not redirect_uris:
         return _oauth_error("invalid_redirect_uri", "redirect_uris is required")
+    if len(redirect_uris) > MAX_REDIRECT_URIS:
+        return _oauth_error("invalid_redirect_uri", "too many redirect_uris")
     for uri in redirect_uris:
-        if not isinstance(uri, str) or not redirect_uri_allowed(uri):
+        if not isinstance(uri, str) or len(uri) > MAX_REDIRECT_URI_LENGTH or not redirect_uri_allowed(uri):
             return _oauth_error("invalid_redirect_uri", "redirect_uri not allowed")
     auth_method = body.get("token_endpoint_auth_method") or "none"
     if auth_method not in {"none", "client_secret_post", "client_secret_basic"}:
@@ -221,11 +236,7 @@ async def register_client(request: Request) -> JSONResponse:
     client_id = new_token(16)
     client_secret = None if auth_method == "none" else new_token(24)
     with session_scope() as session:
-        active = session.scalar(
-            select(func.count()).select_from(OAuthClient).where(OAuthClient.revoked_at.is_(None))
-        )
-        if int(active or 0) >= settings.dcr_max_clients:
-            return _oauth_error("temporarily_unavailable", "client registration quota exceeded", 429)
+        _make_room_for_client(session, settings.dcr_max_clients)
         session.add(
             OAuthClient(
                 client_id=client_id,
@@ -266,46 +277,52 @@ def _authorize_params(source: dict[str, Any]) -> dict[str, str]:
     return {key: str(source.get(key) or "") for key in keys}
 
 
-async def _validate_authorize(request: Request, params: dict[str, str]) -> tuple[Any, str | None]:
+def _check_authorize_params(request: Request, params: dict[str, str]) -> str | None:
+    """Checks that need no lookup. Return an error message or None."""
     settings = _settings(request)
     if params["response_type"] != "code":
-        return None, "response_type must be code"
+        return "response_type must be code"
     if not params["client_id"]:
-        return None, "client_id is required"
+        return "client_id is required"
     if not params["redirect_uri"] or not redirect_uri_allowed(params["redirect_uri"]):
-        return None, "redirect_uri is invalid"
+        return "redirect_uri is invalid"
     if params["code_challenge_method"] != "S256" or not pkce_format_valid(params["code_challenge"]):
-        return None, "PKCE S256 is required"
+        return "PKCE S256 is required"
     if not params["resource"]:
-        return None, "resource is required"
+        return "resource is required"
     bound = bound_mcp_resource(params["resource"], settings, _server_ids(request))
     if bound is None:
-        return None, "resource must be a single MCP server URL"
+        return "resource must be a single MCP server URL"
     params["resource"] = bound
     params["scope"] = normalize_scope(params["scope"])
     if is_cimd_client_id(params["client_id"]):
         try:
             validate_client_id_url(params["client_id"], settings)
         except CimdError as exc:
-            return None, str(exc)
-    with session_scope() as session:
-        try:
-            client = await resolve_client(session, params["client_id"], settings)
-        except CimdError as exc:
-            return None, str(exc)
-        if client is None:
-            return None, "unknown client_id"
-        if not redirect_registered(client, params["redirect_uri"]):
-            return None, "redirect_uri is not registered for this client"
-        snapshot = {
-            "client_id": client.client_id,
-            "client_name": client.client_name,
-            "redirect_uris": parse_redirect_uris(client.redirect_uris),
-            "registration_type": client.registration_type,
-            "registrable_domain": redirect_registrable_domain(params["redirect_uri"]),
-            "stays_connected": issues_refresh_token(client, params["scope"]),
-        }
-    return snapshot, None
+            return str(exc)
+    return None
+
+
+async def _authorize_client(request: Request, params: dict[str, str]) -> tuple[OAuthClient | None, str | None]:
+    """Resolve the client. Call it only for a signed-in admin: a CIMD client_id is fetched."""
+    try:
+        client = await resolve_client(params["client_id"], _settings(request))
+    except CimdError as exc:
+        return None, str(exc)
+    if client is None:
+        return None, "unknown client_id"
+    if not redirect_registered(client, params["redirect_uri"]):
+        return None, "redirect_uri is not registered for this client"
+    return client, None
+
+
+def _authorize_error(request: Request, message: str, status: int = 400) -> HTMLResponse:
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "error.html",
+        {"title": "Authorization error", "message": message, "csrf_token": ensure_csrf_token(request)},
+        status_code=status,
+    )
 
 
 def _authorize_next(request: Request) -> str:
@@ -318,33 +335,37 @@ def _authorize_next(request: Request) -> str:
 @router.get("/authorize", response_model=None)
 async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
     params = _authorize_params(dict(request.query_params))
-    client, error = await _validate_authorize(request, params)
-    templates = request.app.state.templates
-    csrf_token = ensure_csrf_token(request)
+    error = _check_authorize_params(request, params)
     if error:
-        return templates.TemplateResponse(
-            request,
-            "error.html",
-            {"title": "Authorization error", "message": error, "csrf_token": csrf_token},
-            status_code=400,
-        )
+        return _authorize_error(request, error)
     if not is_admin_authenticated(request):
         if totp_is_enabled() and pending_login_next(request) is not None:
             return RedirectResponse("/login/totp", status_code=303)
         return _login_page(request, _authorize_next(request), None)
+    client, error = await _authorize_client(request, params)
+    if client is None:
+        return _authorize_error(request, error or "unknown client_id")
+    settings = _settings(request)
     localhost_warning = params["redirect_uri"].startswith("http://localhost") or params[
         "redirect_uri"
     ].startswith("http://127.0.0.1")
-    response = templates.TemplateResponse(
+    response = request.app.state.templates.TemplateResponse(
         request,
         "consent.html",
         {
             "title": "Authorize application",
-            "client": client,
+            "client": {
+                "client_id": client.client_id,
+                "client_name": client.client_name,
+                "registration_type": client.registration_type,
+                "redirect_host": urlparse(params["redirect_uri"]).hostname,
+                "stays_connected": issues_refresh_token(client, params["scope"]),
+            },
             "params": params,
             "localhost_warning": localhost_warning,
-            "refresh_hours": max(1, _settings(request).refresh_token_ttl // 3600),
-            "csrf_token": csrf_token,
+            "refresh_hours": max(1, min(settings.refresh_token_ttl, settings.refresh_token_max_age) // 3600),
+            "max_days": max(1, settings.refresh_token_max_age // 86400),
+            "csrf_token": ensure_csrf_token(request),
         },
     )
     response.headers["Content-Security-Policy"] = consent_csp(params["redirect_uri"])
@@ -354,26 +375,17 @@ async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
 @router.post("/authorize", response_model=None)
 async def authorize_post(request: Request) -> RedirectResponse | HTMLResponse:
     form = dict(await request.form())
-    templates = request.app.state.templates
-    csrf_token = ensure_csrf_token(request)
     if not validate_browser_post(request, _csrf_from_form(form)):
-        return templates.TemplateResponse(
-            request,
-            "error.html",
-            {"title": "Authorization error", "message": "CSRF check failed", "csrf_token": csrf_token},
-            status_code=403,
-        )
+        return _authorize_error(request, "CSRF check failed", 403)
     params = _authorize_params(form)
-    client, error = await _validate_authorize(request, params)
+    error = _check_authorize_params(request, params)
     if error:
-        return templates.TemplateResponse(
-            request,
-            "error.html",
-            {"title": "Authorization error", "message": error, "csrf_token": csrf_token},
-            status_code=400,
-        )
+        return _authorize_error(request, error)
     if not is_admin_authenticated(request):
         return RedirectResponse(url=f"/authorize?{urlencode(params)}", status_code=303)
+    client, error = await _authorize_client(request, params)
+    if client is None:
+        return _authorize_error(request, error or "unknown client_id")
     decision = str(form.get("decision") or "")
     redirect_uri = params["redirect_uri"]
     state = params["state"]
@@ -399,9 +411,7 @@ async def authorize_post(request: Request) -> RedirectResponse | HTMLResponse:
                 expires_at=expiry(settings.auth_code_ttl),
             )
         )
-        stored = session.get(OAuthClient, params["client_id"])
-        if stored is not None:
-            stored.last_used_at = utcnow()
+        approve_client(session, client)
     query = {"code": code}
     if state:
         query["state"] = state
@@ -438,6 +448,7 @@ def _issue_tokens(
     *,
     with_refresh: bool,
     family_id: str | None = None,
+    family_end=None,
 ) -> dict[str, Any]:
     access = new_token(32)
     family = family_id
@@ -446,6 +457,7 @@ def _issue_tokens(
     if with_refresh:
         refresh = new_token(32)
         family = family_id or new_token(12)
+        family_end = family_end or expiry(settings.refresh_token_max_age)
         session.add(
             RefreshToken(
                 token_hash=hash_token(refresh),
@@ -453,7 +465,7 @@ def _issue_tokens(
                 client_id=client_id,
                 scope=scope,
                 resource=resource,
-                expires_at=expiry(settings.refresh_token_ttl),
+                expires_at=min(expiry(settings.refresh_token_ttl), family_end),
             )
         )
     session.add(
@@ -502,26 +514,12 @@ async def token(request: Request) -> JSONResponse:
             return _oauth_error("invalid_grant", "PKCE verification failed")
     if grant_type == "refresh_token" and not str(form.get("refresh_token") or ""):
         return _oauth_error("invalid_request", "refresh_token is required")
-    if is_cimd_client_id(client_id):
-        try:
-            validate_client_id_url(client_id, settings)
-        except CimdError as exc:
-            return _oauth_error("invalid_client", str(exc), 401)
 
+    # A CIMD client uses the metadata stored when the admin approved it. Nothing is fetched here.
     with session_scope() as session:
-        try:
-            resolved = await resolve_client(session, client_id, settings)
-        except CimdError as exc:
-            return _oauth_error("invalid_client", str(exc), 401)
+        resolved = authenticate_client(session, client_id, client_secret)
         if resolved is None:
-            return _oauth_error("invalid_client", "unknown client", 401)
-        authed = authenticate_client(session, client_id, client_secret)
-        if authed is None and resolved.token_endpoint_auth_method != "none":
-            return _oauth_error("invalid_client", "client authentication failed", 401)
-        if resolved.token_endpoint_auth_method == "none":
-            authed = resolved
-        if authed is None:
-            return _oauth_error("invalid_client", "client authentication failed", 401)
+            return _oauth_error("invalid_client", "unknown client or failed client authentication", 401)
         if not client_allows_grant(resolved, grant_type):
             return _oauth_error("unauthorized_client", "grant type is not allowed for this client")
 
@@ -569,9 +567,7 @@ async def token(request: Request) -> JSONResponse:
             )
             row.issued_access_hash = tokens["_access_hash"]
             row.issued_family_id = tokens["_family_id"]
-            client_row = session.get(OAuthClient, client_id)
-            if client_row is not None:
-                client_row.last_used_at = now
+            resolved.last_used_at = now
             return JSONResponse(_public_token_payload(tokens))
 
         if grant_type == "refresh_token":
@@ -591,6 +587,12 @@ async def token(request: Request) -> JSONResponse:
                 return _oauth_error("invalid_grant", "refresh token expired")
             if requested_resource and normalize_resource(requested_resource) != normalize_resource(row.resource):
                 return _oauth_error("invalid_target", "resource does not match refresh token")
+            approved_at = session.scalar(
+                select(func.min(RefreshToken.created_at)).where(RefreshToken.family_id == row.family_id)
+            )
+            family_end = _aware(approved_at) + timedelta(seconds=settings.refresh_token_max_age)
+            if family_end <= now:
+                return _oauth_error("invalid_grant", "refresh token expired")
             rotated = session.execute(
                 update(RefreshToken)
                 .where(
@@ -611,6 +613,7 @@ async def token(request: Request) -> JSONResponse:
                 row.resource,
                 with_refresh=True,
                 family_id=row.family_id,
+                family_end=family_end,
             )
             if "refresh_token" in tokens:
                 row.replaced_by = hash_token(tokens["refresh_token"])
@@ -665,7 +668,7 @@ async def login(
     settings = _settings(request)
     templates = request.app.state.templates
     guard = request.app.state.login_guard
-    ip = _client_ip(request)
+    ip = client_ip(request)
     next_value = safe_login_next(next)
     if not validate_browser_post(request, csrf_token):
         return _login_page(request, next_value, "CSRF check failed", 403)
@@ -756,7 +759,7 @@ async def login_totp_post(
     settings = _settings(request)
     templates = request.app.state.templates
     guard = request.app.state.totp_guard
-    ip = _client_ip(request)
+    ip = client_ip(request)
     next_value = pending_login_next(request)
     if not validate_browser_post(request, csrf_token):
         return _totp_page(request, "CSRF check failed", 403)

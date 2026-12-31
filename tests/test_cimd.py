@@ -13,6 +13,7 @@ from conauth.oauth.cimd import (
     fetch_cimd,
     is_global_unicast,
     reset_cimd_limiter,
+    resolve_public_addresses,
     validate_client_id_url,
 )
 from conauth.settings import Settings
@@ -188,11 +189,7 @@ def test_cimd_does_not_fetch_until_authorize_params_are_well_formed(
     assert called["count"] == 0
 
 
-def test_cimd_rejects_cgnat_and_special_use(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    settings.non_production = False
-    settings.cimd_allow_http = False
-    settings.cimd_allow_private = False
-
+def test_cimd_rejects_cgnat_and_special_use(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_getaddrinfo(host, *args, **kwargs):
         mapping = {
             "cgnat.example": "100.64.0.8",
@@ -204,8 +201,8 @@ def test_cimd_rejects_cgnat_and_special_use(settings: Settings, monkeypatch: pyt
 
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
     for host in ("cgnat.example", "docs.example", "meta.example"):
-        with pytest.raises(CimdError):
-            validate_client_id_url(f"https://{host}/client.json", settings)
+        with pytest.raises(CimdError, match="non-public"):
+            asyncio.run(resolve_public_addresses(host))
 
 
 def test_cimd_flags_do_not_allow_http_in_production(settings: Settings) -> None:
@@ -223,6 +220,7 @@ def test_global_unicast_classification() -> None:
     assert not is_global_unicast(ipaddress.ip_address("10.0.0.1"))
     assert not is_global_unicast(ipaddress.ip_address("224.0.0.1"))
     assert not is_global_unicast(ipaddress.ip_address("::ffff:127.0.0.1"))
+    assert not is_global_unicast(ipaddress.ip_address("fec0::1"))
 
 
 def test_cimd_fetch_rate_limit(client: TestClient, settings: Settings) -> None:

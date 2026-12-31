@@ -1,6 +1,8 @@
 #!/bin/sh
 # Create .env with unique ConAuth secrets if they are missing or still placeholders.
 set -eu
+# .env holds the admin password: only its owner may read it.
+umask 077
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 ENV_FILE="$ROOT/.env"
@@ -9,6 +11,7 @@ EXAMPLE="$ROOT/.env.example"
 if [ ! -f "$ENV_FILE" ]; then
   cp "$EXAMPLE" "$ENV_FILE"
 fi
+chmod 600 "$ENV_FILE"
 
 python3 - "$ENV_FILE" <<'PY'
 import pathlib

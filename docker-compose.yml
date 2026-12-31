@@ -10,6 +10,9 @@ services:
       CONAUTH_DATABASE_URL: ${CONAUTH_DATABASE_URL:-sqlite:////data/conauth.db}
       CONAUTH_ADMIN_PASSWORD: ${CONAUTH_ADMIN_PASSWORD:?Generate CONAUTH_ADMIN_PASSWORD with scripts/generate-env.sh}
       CONAUTH_SECRET_KEY: ${CONAUTH_SECRET_KEY:?Generate CONAUTH_SECRET_KEY with scripts/generate-env.sh}
+      # The port is published on localhost only, so requests come from the host's reverse proxy
+      # through a Docker network. Its X-Forwarded-For gives rate limits the real visitor address.
+      CONAUTH_TRUSTED_PROXIES: ${CONAUTH_TRUSTED_PROXIES:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     volumes:
       - ./conauth.yaml:/app/conauth.yaml:ro
       - conauth-data:/data

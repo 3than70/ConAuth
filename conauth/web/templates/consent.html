@@ -2,19 +2,19 @@
 {% block content %}
 <div class="card" style="max-width: 560px; margin: 32px auto;">
   <h1>{{ t("Authorize {name}", name=client.client_name) }}</h1>
-  <p class="warn">{{ t("Unverified client. Approve only if you started this login and recognize the redirect domain.") }}</p>
+  <p class="warn">{{ t("Unverified client. The application chose its own name. Approve only if you started this login and recognize the redirect domain.") }}</p>
   <p class="muted">{{ t("This application wants to access one ConAuth MCP server.") }}</p>
   <p><strong>{{ t("Client ID") }}</strong><br><code>{{ client.client_id }}</code></p>
   <p><strong>{{ t("Registration") }}</strong><br>{{ client.registration_type }}</p>
-  <p><strong>{{ t("Redirect domain") }}</strong><br><code>{{ client.registrable_domain }}</code></p>
+  <p><strong>{{ t("Redirect domain") }}</strong><br><code>{{ client.redirect_host }}</code></p>
   <p><strong>{{ t("Redirect URI") }}</strong><br><code>{{ params.redirect_uri }}</code></p>
   <p><strong>{{ t("Resource") }}</strong><br><code>{{ params.resource }}</code></p>
   <p><strong>{{ t("Scopes") }}</strong><br>{{ params.scope }}</p>
   {% if client.stays_connected %}
   {% if refresh_hours >= 48 %}
-  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} days after its last use. You can revoke it from the admin page.", count=refresh_hours // 24) }}</p>
+  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} days after its last use and {maximum} days in total. You can revoke it from the admin page.", count=refresh_hours // 24, maximum=max_days) }}</p>
   {% else %}
-  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} hours after its last use. You can revoke it from the admin page.", count=refresh_hours) }}</p>
+  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} hours after its last use and {maximum} days in total. You can revoke it from the admin page.", count=refresh_hours, maximum=max_days) }}</p>
   {% endif %}
   {% endif %}
   {% if localhost_warning %}
