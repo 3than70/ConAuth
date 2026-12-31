@@ -163,7 +163,9 @@ def _parse_document(client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise CimdError("CIMD clients cannot use shared-secret authentication")
     if payload.get("client_secret"):
         raise CimdError("CIMD documents must not include client_secret")
-    grant_types = normalize_grant_types(payload.get("grant_types"))
+    # The document describes the client to every authorization server, so it may list
+    # grants ConAuth does not offer. Claude's lists jwt-bearer. Keep the supported ones.
+    grant_types = normalize_grant_types(payload.get("grant_types"), ignore_unsupported=True)
     if grant_types is None:
         raise CimdError("CIMD grant_types are not supported")
     return {

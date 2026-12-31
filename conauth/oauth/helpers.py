@@ -92,12 +92,14 @@ def parse_grant_types(raw: str) -> list[str]:
     return []
 
 
-def normalize_grant_types(raw: Any) -> list[str] | None:
+def normalize_grant_types(raw: Any, *, ignore_unsupported: bool = False) -> list[str] | None:
     if raw is None:
         return list(SUPPORTED_GRANT_TYPES)
     if not isinstance(raw, list) or not raw:
         return None
     grants = [str(item) for item in raw]
+    if ignore_unsupported:
+        grants = [item for item in grants if item in SUPPORTED_GRANT_TYPES]
     if any(item not in SUPPORTED_GRANT_TYPES for item in grants):
         return None
     if "authorization_code" not in grants:
