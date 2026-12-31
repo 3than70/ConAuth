@@ -53,7 +53,7 @@ The Medium and Low fixes on main:
 - Authorization-code reuse revokes tokens issued for that code. Code consume and refresh rotation are atomic. PKCE challenge format is checked at authorize. Revoking an access token also revokes its refresh family.
 - MCP sessions are bound to the creating client id and token hash. Idle sessions expire.
 - HTTP upstreams must be HTTPS, or HTTP on loopback. Only needed MCP methods are forwarded. Clients get generic upstream errors. Redirects are not followed.
-- CIMD `private_key_jwt` is rejected.
+- CIMD `private_key_jwt` is rejected, unless the document also lists `none`.
 - Production requires an `https://` public URL and Secure cookies. Local HTTP stays available when `CONAUTH_NON_PRODUCTION=true`. Docs say port 8080 must not be published without TLS.
 - Compose PostgreSQL requires a generated `POSTGRES_PASSWORD`. The published `conauth` database password is gone.
 - Responses set CSP, `Referrer-Policy: no-referrer`, and the Caddy example sets HSTS.
@@ -118,7 +118,7 @@ Chrome verification recorded with the merged fix:
 
 ## Known limits
 
-- CIMD clients are treated as public clients. `private_key_jwt` is rejected until verification exists.
+- CIMD clients are treated as public clients. A document that offers only `private_key_jwt` is rejected until verification exists.
 - GET SSE is a keepalive stream, not resumable.
 - Legacy HTTP+SSE transport is not implemented.
 - One stdio process is shared by every client of that server id.
