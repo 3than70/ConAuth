@@ -43,7 +43,9 @@ The `resource` parameter is required and stored on the code and tokens. MCP requ
 
 ## Refresh and revocation
 
-If the granted scope includes `offline_access` and the client is allowed `refresh_token`, `/token` also returns a refresh token. Refresh lifetime defaults to 30 days.
+`/token` also returns a refresh token when the client requests `offline_access`, or when its registration or CIMD document lists `refresh_token` in `grant_types`. A client that declares only `authorization_code` never gets one. A client that declares no `grant_types` must request `offline_access`. The consent page says when a client will stay connected. Refresh lifetime defaults to 30 days, counted again from each refresh.
+
+ChatGPT declares `refresh_token` but requests only `mcp:tools`, the scope listed for the resource. The [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/index.md) says an MCP server should not list `offline_access` there, and leaves the decision to issue a refresh token to the authorization server. The granted scope stays the one requested.
 
 Authorization-code consume and refresh rotation use atomic updates (`used_at IS NULL` / `replaced_by IS NULL`). Reuse of an authorization code revokes tokens issued for that code. Refresh rotates the token: the old refresh token is revoked and a new pair is issued. Reuse of a rotated refresh token revokes the whole family, including access tokens.
 

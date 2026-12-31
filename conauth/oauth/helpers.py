@@ -232,8 +232,20 @@ def expiry(seconds: int):
     return utcnow() + timedelta(seconds=seconds)
 
 
+def issues_refresh_token(client: OAuthClient, scope: str) -> bool:
+    """Issue one when the client asks for offline_access or declares the refresh_token grant.
+
+    MCP lets a client signal refresh support through grant_types alone, and tells resource
+    servers not to list offline_access. ChatGPT requests only the listed scopes.
+    """
+    if not client_allows_grant(client, "refresh_token"):
+        return False
+    return "offline_access" in scope.split() or "refresh_token" in parse_grant_types(client.grant_types)
+
+
 def client_allows_grant(client: OAuthClient, grant_type: str) -> bool:
     grants = parse_grant_types(client.grant_types)
+    # Empty means the client did not declare any.
     if not grants:
         grants = list(SUPPORTED_GRANT_TYPES)
     return grant_type in grants

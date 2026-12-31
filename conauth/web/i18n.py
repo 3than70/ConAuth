@@ -89,6 +89,17 @@ FRENCH = {
     "Redirect URI": "URI de redirection",
     "Resource": "Ressource",
     "Scopes": "Portées",
+    "Duration": "Durée",
+    "Stays connected without asking again, for up to {count} days after its last use. "
+    "You can revoke it from the admin page.": (
+        "Reste connectée sans nouvelle demande, jusqu’à {count} jours après sa dernière utilisation. "
+        "Vous pouvez la révoquer depuis la page d’administration."
+    ),
+    "Stays connected without asking again, for up to {count} hours after its last use. "
+    "You can revoke it from the admin page.": (
+        "Reste connectée sans nouvelle demande, jusqu’à {count} heures après sa dernière utilisation. "
+        "Vous pouvez la révoquer depuis la page d’administration."
+    ),
     "This client uses a localhost redirect URI. Only approve if you started this login yourself.": (
         "Ce client utilise une URI de redirection localhost. "
         "N’approuvez que si vous avez vous-même lancé cette connexion."
