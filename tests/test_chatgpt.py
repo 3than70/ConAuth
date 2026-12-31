@@ -77,9 +77,9 @@ def discover(client: TestClient) -> dict:
     return metadata
 
 
-def connect(client: TestClient, client_id: str) -> dict:
+def connect(client: TestClient, client_id: str, scope: str = "mcp:tools") -> dict:
     verifier, challenge = pkce_pair()
-    code = authorize_code(client, client_id, REDIRECT_URI, challenge, resource=RESOURCE)
+    code = authorize_code(client, client_id, REDIRECT_URI, challenge, resource=RESOURCE, scope=scope)
     response = client.post(
         "/token",
         data={
@@ -201,3 +201,45 @@ def test_cimd_needs_none_when_private_key_jwt_is_preferred(supported: object) ->
     document = {**chatgpt_document(client_id), "token_endpoint_auth_methods_supported": supported}
     with pytest.raises(CimdError, match="private_key_jwt"):
         _parse_document(client_id, document)
+
+
+def authorize_page(client: TestClient, client_id: str, scope: str) -> str:
+    _verifier, challenge = pkce_pair()
+    response = client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": REDIRECT_URI,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "scope": scope,
+            "resource": RESOURCE,
+        },
+    )
+    assert response.status_code == 200
+    return response.text
+
+
+@pytest.mark.parametrize(
+    ("grant_types", "scope", "refreshes"),
+    [
+        (["authorization_code", "refresh_token"], "mcp:tools", True),
+        (["authorization_code"], "mcp:tools", False),
+        (["authorization_code"], "mcp:tools offline_access", False),
+        (None, "mcp:tools", False),
+        (None, "mcp:tools offline_access", True),
+    ],
+)
+def test_refresh_token_follows_declared_grants(
+    client: TestClient, grant_types: list[str] | None, scope: str, refreshes: bool
+) -> None:
+    body = {"redirect_uris": [REDIRECT_URI], "token_endpoint_auth_method": "none"}
+    if grant_types is not None:
+        body["grant_types"] = grant_types
+    client_id = client.post("/register", json=body).json()["client_id"]
+    tokens = connect(client, client_id, scope)
+    assert tokens["scope"] == scope
+    assert ("refresh_token" in tokens) is refreshes
+    page = authorize_page(client, client_id, scope)
+    assert ("Stays connected without asking again, for up to 30 days" in page) is refreshes

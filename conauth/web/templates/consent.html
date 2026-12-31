@@ -10,6 +10,13 @@
   <p><strong>{{ t("Redirect URI") }}</strong><br><code>{{ params.redirect_uri }}</code></p>
   <p><strong>{{ t("Resource") }}</strong><br><code>{{ params.resource }}</code></p>
   <p><strong>{{ t("Scopes") }}</strong><br>{{ params.scope }}</p>
+  {% if client.stays_connected %}
+  {% if refresh_hours >= 48 %}
+  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} days after its last use. You can revoke it from the admin page.", count=refresh_hours // 24) }}</p>
+  {% else %}
+  <p><strong>{{ t("Duration") }}</strong><br>{{ t("Stays connected without asking again, for up to {count} hours after its last use. You can revoke it from the admin page.", count=refresh_hours) }}</p>
+  {% endif %}
+  {% endif %}
   {% if localhost_warning %}
   <p class="warn">{{ t("This client uses a localhost redirect URI. Only approve if you started this login yourself.") }}</p>
   {% endif %}

@@ -101,7 +101,7 @@ Custom MCP servers are available on ChatGPT Business, Enterprise, and Edu.
 4. Complete the ConAuth login and consent screen.
 5. Scan tools, create the plugin, then `@mention` it in a chat.
 
-ChatGPT needs refresh tokens. ConAuth advertises `offline_access` in `/.well-known/oauth-authorization-server`.
+ChatGPT requests only `mcp:tools`. It still gets rotating refresh tokens, because it declares the `refresh_token` grant.
 
 ## Connect Gemini and Grok
 
@@ -115,7 +115,7 @@ The server must be reachable over public HTTPS.
 - **OAuth 2.1 authorization server** built in. Authorization Code with mandatory PKCE `S256`. Tokens are audience-bound to one `/mcp/{server_id}` Resource Indicator (RFC 8707).
 - **Discovery:** RFC 9728 protected resource metadata and RFC 8414 authorization server metadata. Unauthenticated MCP calls return `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. OIDC discovery is not advertised.
 - **Client registration:** Dynamic Client Registration (RFC 7591) and Client ID Metadata Documents. DCR is rate-limited and capped. CIMD fetches are HTTPS-only in production, pin the resolved global address, and reject CGNAT and other special-use ranges. CIMD `private_key_jwt` is rejected, unless the document also lists `none`.
-- **Refresh tokens** are issued for `offline_access`, rotated on use, and revoked as a family if a rotated token is reused. Authorization-code reuse revokes tokens issued for that code.
+- **Refresh tokens** are issued to clients that request `offline_access` or declare the `refresh_token` grant, rotated on use, and revoked as a family if a rotated token is reused. Authorization-code reuse revokes tokens issued for that code.
 - **Opaque tokens** are stored as SHA-256 hashes. Access tokens are short-lived. `/revoke` implements RFC 7009 and revokes the refresh family.
 - **Consent** is protected by `CONAUTH_ADMIN_PASSWORD`. Optional TOTP can be enrolled in `/admin`; until then login stays password-only. The process will not start with a missing, default, or short password or cookie signing key. Login and TOTP attempts are rate-limited. Cookie POSTs require CSRF tokens. Redirect URIs must be exact matches and must be HTTPS or localhost.
 - **Optional static Bearer token** (`CONAUTH_STATIC_TOKEN`) for scripts and tests. Leave it empty. HTTPS deployments refuse it unless break-glass is set, and a configured token must name the MCP servers it can access.

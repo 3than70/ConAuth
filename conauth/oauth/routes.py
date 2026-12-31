@@ -29,6 +29,7 @@ from conauth.oauth.helpers import (
     client_allows_grant,
     expiry,
     issuer,
+    issues_refresh_token,
     normalize_grant_types,
     normalize_resource,
     normalize_scope,
@@ -231,7 +232,7 @@ async def register_client(request: Request) -> JSONResponse:
                 client_secret_hash=hash_secret(client_secret) if client_secret else None,
                 client_name=str(body.get("client_name") or "MCP client")[:256],
                 redirect_uris=json.dumps(redirect_uris),
-                grant_types=json.dumps(grant_types),
+                grant_types=json.dumps([] if body.get("grant_types") is None else grant_types),
                 token_endpoint_auth_method=auth_method,
                 registration_type="dcr",
             )
@@ -302,6 +303,7 @@ async def _validate_authorize(request: Request, params: dict[str, str]) -> tuple
             "redirect_uris": parse_redirect_uris(client.redirect_uris),
             "registration_type": client.registration_type,
             "registrable_domain": redirect_registrable_domain(params["redirect_uri"]),
+            "stays_connected": issues_refresh_token(client, params["scope"]),
         }
     return snapshot, None
 
@@ -341,6 +343,7 @@ async def authorize_get(request: Request) -> HTMLResponse | RedirectResponse:
             "client": client,
             "params": params,
             "localhost_warning": localhost_warning,
+            "refresh_hours": max(1, _settings(request).refresh_token_ttl // 3600),
             "csrf_token": csrf_token,
         },
     )
@@ -432,13 +435,15 @@ def _issue_tokens(
     client_id: str,
     scope: str,
     resource: str,
+    *,
+    with_refresh: bool,
     family_id: str | None = None,
 ) -> dict[str, Any]:
     access = new_token(32)
     family = family_id
     refresh = None
     access_hash = hash_token(access)
-    if "offline_access" in scope.split():
+    if with_refresh:
         refresh = new_token(32)
         family = family_id or new_token(12)
         session.add(
@@ -554,7 +559,14 @@ async def token(request: Request) -> JSONResponse:
                 session.refresh(row)
                 revoke_code_issuance(session, row, now)
                 return _oauth_error("invalid_grant", "authorization code is invalid")
-            tokens = _issue_tokens(session, settings, client_id, row.scope, row.resource)
+            tokens = _issue_tokens(
+                session,
+                settings,
+                client_id,
+                row.scope,
+                row.resource,
+                with_refresh=issues_refresh_token(resolved, row.scope),
+            )
             row.issued_access_hash = tokens["_access_hash"]
             row.issued_family_id = tokens["_family_id"]
             client_row = session.get(OAuthClient, client_id)
@@ -592,7 +604,13 @@ async def token(request: Request) -> JSONResponse:
                 revoke_refresh_family(session, row.family_id, now)
                 return _oauth_error("invalid_grant", "refresh token reuse detected")
             tokens = _issue_tokens(
-                session, settings, client_id, row.scope, row.resource, family_id=row.family_id
+                session,
+                settings,
+                client_id,
+                row.scope,
+                row.resource,
+                with_refresh=True,
+                family_id=row.family_id,
             )
             if "refresh_token" in tokens:
                 row.replaced_by = hash_token(tokens["refresh_token"])

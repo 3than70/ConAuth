@@ -178,7 +178,7 @@ def _parse_document(client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         "client_name": str(payload.get("client_name") or urlparse(client_id).hostname or "CIMD client"),
         "redirect_uris": [str(uri) for uri in redirect_uris],
         "token_endpoint_auth_method": "none",
-        "grant_types": grant_types,
+        "grant_types": [] if payload.get("grant_types") is None else grant_types,
     }
 
 
@@ -405,7 +405,7 @@ async def resolve_client(session: Session, client_id: str, settings: Settings) -
     client.client_name = document["client_name"]
     client.redirect_uris = json.dumps(document["redirect_uris"])
     client.token_endpoint_auth_method = document["token_endpoint_auth_method"]
-    client.grant_types = json.dumps(document.get("grant_types") or ["authorization_code", "refresh_token"])
+    client.grant_types = json.dumps(document.get("grant_types") or [])
     client.registration_type = "cimd"
     client.client_secret_hash = None
     session.merge(client)
