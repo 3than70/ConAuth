@@ -18,6 +18,8 @@ from conauth.redact import redact_text
 logger = logging.getLogger("conauth.stdio")
 
 SAFE_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+# One JSON-RPC message is one line. asyncio stops at 64 KiB by default.
+MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 MCP_USER_NAMES = ("conauth-mcp", "nobody")
 
 
@@ -193,13 +195,12 @@ class StdioUpstream:
             try:
                 await self._spawn_and_init()
                 self._backoff = 0.5
-                assert self.proc is not None
-                await self.proc.wait()
+                returncode = await self._wait_until_unusable()
                 if self._stopped.is_set():
                     break
                 self.status = "restarting"
                 self.last_error = "process exited"
-                logger.warning("%s exited (%s); restarting", self.server_id, self.proc.returncode)
+                logger.warning("%s exited (%s); restarting", self.server_id, returncode)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -212,6 +213,18 @@ class StdioUpstream:
                 break
             await asyncio.sleep(self._backoff)
             self._backoff = min(self._backoff * 2, 8)
+
+    async def _wait_until_unusable(self) -> int | None:
+        """Return when the process exits or stops being readable, whichever comes first."""
+        proc, reader = self.proc, self._reader_task
+        assert proc is not None and reader is not None
+        exited = asyncio.create_task(proc.wait())
+        try:
+            await asyncio.wait({exited, reader}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({exited}, timeout=1)
+            return proc.returncode
+        finally:
+            exited.cancel()
 
     def _child_cwd(self) -> str:
         if self.config.cwd:
@@ -235,6 +248,7 @@ class StdioUpstream:
             stderr=asyncio.subprocess.PIPE,
             env=isolated_env(self.config.env, workdir),
             cwd=cwd,
+            limit=MAX_MESSAGE_BYTES,
             preexec_fn=lambda: child_preexec(writable),
         )
         self._reader_task = asyncio.create_task(self._read_loop())
@@ -280,7 +294,12 @@ class StdioUpstream:
     async def _read_loop(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
         while True:
-            line = await self.proc.stdout.readline()
+            try:
+                line = await self.proc.stdout.readline()
+            except ValueError:
+                # readline() dropped what it had buffered. The rest of the line is skipped as non-JSON.
+                logger.warning("%s sent a message over %s bytes", self.server_id, MAX_MESSAGE_BYTES)
+                continue
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").strip()
@@ -299,7 +318,10 @@ class StdioUpstream:
                 self._dispatch(message)
 
     def _dispatch(self, message: dict[str, Any]) -> None:
+        # Requests from the server use its own ids, which can match one of ours.
         req_id = message.get("id")
+        if "method" in message or not isinstance(req_id, int):
+            return
         future = self._pending.get(req_id)
         if future and not future.done():
             future.set_result(message)
@@ -307,7 +329,10 @@ class StdioUpstream:
     async def _stderr_loop(self) -> None:
         assert self.proc is not None and self.proc.stderr is not None
         while True:
-            line = await self.proc.stderr.readline()
+            try:
+                line = await self.proc.stderr.readline()
+            except ValueError:
+                continue
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").rstrip()
