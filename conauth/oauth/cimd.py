@@ -157,6 +157,11 @@ def _parse_document(client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(uri, str) or not redirect_uri_allowed(uri):
             raise CimdError("CIMD redirect_uri is not allowed")
     method = payload.get("token_endpoint_auth_method") or "none"
+    # ChatGPT prefers private_key_jwt but also lists "none", and picks a method the server
+    # advertises. ConAuth does not advertise private_key_jwt, so "none" is the one in use.
+    supported = payload.get("token_endpoint_auth_methods_supported")
+    if method == "private_key_jwt" and isinstance(supported, list) and "none" in supported:
+        method = "none"
     if method == "private_key_jwt":
         raise CimdError("CIMD private_key_jwt is not supported")
     if method != "none":

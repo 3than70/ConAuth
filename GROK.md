@@ -150,7 +150,7 @@ stdio children get a reduced environment, an isolated `HOME`/`TMPDIR`/working di
 - Authorization-code reuse revokes tokens issued for that code. Code consume and refresh rotation are atomic. PKCE challenge format is checked at authorize. Revoking an access token also revokes its refresh family.
 - MCP sessions are bound to the creating client id and token hash. Idle sessions expire.
 - HTTP upstreams must be HTTPS, or HTTP on loopback. Only needed MCP methods are forwarded. Clients get generic upstream errors. Redirects are not followed. Caller OAuth tokens are never forwarded.
-- CIMD `private_key_jwt` is rejected.
+- CIMD `private_key_jwt` is rejected, unless the document also lists `none`.
 - Production requires an `https://` public URL and Secure cookies. Local HTTP stays available when `CONAUTH_NON_PRODUCTION=true`.
 - Compose PostgreSQL requires a generated `POSTGRES_PASSWORD`.
 - Responses set CSP, `Referrer-Policy: no-referrer`, and the Caddy example sets HSTS.
