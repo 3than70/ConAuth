@@ -1,13 +1,15 @@
 {% extends "base.html" %}
+{# These codes are shown once. Changing the language would reload the page and lose them. #}
+{% block language %}{% endblock %}
 {% block content %}
 <div class="card" style="max-width: 560px; margin: 48px auto;">
-  <h1>Recovery codes</h1>
-  <p class="warn">Store these codes now. Each code works once, and ConAuth will not show them again.</p>
+  <h1>{{ t("Recovery codes") }}</h1>
+  <p class="warn">{{ t("Store these codes now. Each code works once, and ConAuth will not show them again.") }}</p>
   <ul class="recovery">
     {% for code in recovery_codes %}
     <li><code>{{ code }}</code></li>
     {% endfor %}
   </ul>
-  <p><a class="btn" href="/admin">Back to admin</a></p>
+  <p><a class="btn" href="/admin">{{ t("Back to admin") }}</a></p>
 </div>
 {% endblock %}

@@ -2,53 +2,53 @@
 {% block content %}
 <header class="top">
   <div>
-    <h1>ConAuth admin</h1>
+    <h1>{{ t("ConAuth admin") }}</h1>
     <p class="muted">{{ public_url }}</p>
   </div>
   <form method="post" action="/logout">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="secondary" type="submit">Sign out</button>
+    <button class="secondary" type="submit">{{ t("Sign out") }}</button>
   </form>
 </header>
 
-{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if error %}<p class="error">{{ t(error) }}</p>{% endif %}
 
 <div class="card">
-  <h2>Two-factor authentication</h2>
+  <h2>{{ t("Two-factor authentication") }}</h2>
   {% if totp.enabled %}
-  <p>Authenticator codes are required after the admin password. Unused recovery codes: {{ totp.unused_recovery_codes }}.</p>
+  <p>{{ t("Authenticator codes are required after the admin password. Unused recovery codes: {count}.", count=totp.unused_recovery_codes) }}</p>
   <form method="post" action="/admin/totp/disable">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="disable-password">Admin password</label>
+    <label for="disable-password">{{ t("Admin password") }}</label>
     <input id="disable-password" type="password" name="password" required>
-    <label for="disable-code">Authentication or recovery code</label>
+    <label for="disable-code">{{ t("Authentication or recovery code") }}</label>
     <input id="disable-code" type="text" name="code" required>
     <div class="row" style="margin-top: 16px;">
-      <button class="danger" type="submit">Disable two-factor authentication</button>
+      <button class="danger" type="submit">{{ t("Disable two-factor authentication") }}</button>
     </div>
   </form>
   {% elif totp.pending %}
-  <p class="muted">Enrollment is in progress. Confirm a code from your authenticator app to turn it on.</p>
-  <p><a class="btn" href="/admin/totp">Continue enrollment</a></p>
+  <p class="muted">{{ t("Enrollment is in progress. Confirm a code from your authenticator app to turn it on.") }}</p>
+  <p><a class="btn" href="/admin/totp">{{ t("Continue enrollment") }}</a></p>
   {% else %}
-  <p class="muted">Optional. After you enroll, admin and consent login ask for a 6-digit code. The local quickstart stays password-only until then.</p>
+  <p class="muted">{{ t("Optional. After you enroll, admin and consent login ask for a 6-digit code. The local quickstart stays password-only until then.") }}</p>
   <form method="post" action="/admin/totp/start">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit">Enable two-factor authentication</button>
+    <button type="submit">{{ t("Enable two-factor authentication") }}</button>
   </form>
   {% endif %}
 </div>
 
 <div class="card">
-  <h2>MCP servers</h2>
+  <h2>{{ t("MCP servers") }}</h2>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Server</th><th>Status</th><th>Endpoint</th><th>Tools</th></tr></thead>
+    <thead><tr><th>{{ t("Server") }}</th><th>{{ t("Status") }}</th><th>{{ t("Endpoint") }}</th><th>{{ t("Tools") }}</th></tr></thead>
     <tbody>
     {% for server in servers %}
       <tr>
         <td><strong>{{ server.id }}</strong><br><span class="muted">{{ server.transport }}</span></td>
-        <td class="{{ 'ok' if server.status == 'running' else 'bad' }}">{{ server.status }}{% if server.last_error %}<br><span class="muted">{{ server.last_error }}</span>{% endif %}</td>
+        <td class="{{ 'ok' if server.status == 'running' else 'bad' }}">{{ t(server.status) }}{% if server.last_error %}<br><span class="muted">{{ t(server.last_error) }}</span>{% endif %}</td>
         <td><code>{{ public_url }}{{ server.endpoint }}</code></td>
         <td>
           {% if server.tools %}
@@ -58,12 +58,12 @@
             {% endfor %}
           </ul>
           {% else %}
-          <span class="muted">No tools reported</span>
+          <span class="muted">{{ t("No tools reported") }}</span>
           {% endif %}
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="4" class="muted">No servers configured.</td></tr>
+      <tr><td colspan="4" class="muted">{{ t("No servers configured.") }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -71,14 +71,14 @@
 </div>
 
 <div class="card">
-  <h2>OAuth clients</h2>
+  <h2>{{ t("OAuth clients") }}</h2>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Client</th><th>Type</th><th>Redirect URIs</th><th></th></tr></thead>
+    <thead><tr><th>{{ t("Client") }}</th><th>{{ t("Type") }}</th><th>{{ t("Redirect URIs") }}</th><th></th></tr></thead>
     <tbody>
     {% for client in clients %}
       <tr>
-        <td><strong>{{ client.client_name }}</strong><br><code>{{ client.client_id }}</code>{% if client.revoked %} <span class="bad">revoked</span>{% endif %}</td>
+        <td><strong>{{ client.client_name }}</strong><br><code>{{ client.client_id }}</code>{% if client.revoked %} <span class="bad">{{ t("revoked") }}</span>{% endif %}</td>
         <td>{{ client.registration_type }}</td>
         <td>{% for uri in client.redirect_uris %}<div><code>{{ uri }}</code></div>{% endfor %}</td>
         <td>
@@ -86,13 +86,13 @@
           <form method="post" action="/admin/clients/revoke">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="client_id" value="{{ client.client_id }}">
-            <button class="danger" type="submit">Revoke</button>
+            <button class="danger" type="submit">{{ t("Revoke") }}</button>
           </form>
           {% endif %}
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="4" class="muted">No registered clients yet.</td></tr>
+      <tr><td colspan="4" class="muted">{{ t("No registered clients yet.") }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -100,10 +100,10 @@
 </div>
 
 <div class="card">
-  <h2>Active sessions</h2>
+  <h2>{{ t("Active sessions") }}</h2>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Client</th><th>Resource</th><th>Expires</th><th></th></tr></thead>
+    <thead><tr><th>{{ t("Client") }}</th><th>{{ t("Resource") }}</th><th>{{ t("Expires") }}</th><th></th></tr></thead>
     <tbody>
     {% for item in sessions %}
       <tr>
@@ -113,12 +113,12 @@
         <td>
           <form method="post" action="/admin/sessions/{{ item.token_hash }}/revoke">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="danger" type="submit">Revoke</button>
+            <button class="danger" type="submit">{{ t("Revoke") }}</button>
           </form>
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="4" class="muted">No active access tokens.</td></tr>
+      <tr><td colspan="4" class="muted">{{ t("No active access tokens.") }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -126,11 +126,11 @@
 </div>
 
 <div class="card">
-  <h2>Audit log</h2>
-  <p class="muted">Tool calls only. Arguments and secrets are never stored.</p>
+  <h2>{{ t("Audit log") }}</h2>
+  <p class="muted">{{ t("Tool calls only. Arguments and secrets are never stored.") }}</p>
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Time</th><th>Client</th><th>Server</th><th>Tool</th><th>Latency</th><th>Status</th></tr></thead>
+    <thead><tr><th>{{ t("Time") }}</th><th>{{ t("Client") }}</th><th>{{ t("Server") }}</th><th>{{ t("Tool") }}</th><th>{{ t("Latency") }}</th><th>{{ t("Status") }}</th></tr></thead>
     <tbody>
     {% for event in audit %}
       <tr>
@@ -139,10 +139,10 @@
         <td>{{ event.server_id }}</td>
         <td>{{ event.tool }}</td>
         <td>{{ event.latency_ms }} ms</td>
-        <td class="{{ 'ok' if event.status == 'ok' else 'bad' }}">{{ event.status }}</td>
+        <td class="{{ 'ok' if event.status == 'ok' else 'bad' }}">{{ t(event.status) }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="muted">No tool calls recorded yet.</td></tr>
+      <tr><td colspan="6" class="muted">{{ t("No tool calls recorded yet.") }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

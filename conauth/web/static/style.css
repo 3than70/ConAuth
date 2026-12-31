@@ -67,6 +67,8 @@ code { word-break: break-all; }
 }
 header.top {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 24px;
@@ -83,3 +85,6 @@ img.totp-qr {
   padding: 8px;
 }
 .error { color: var(--bad); }
+form.language { display: flex; justify-content: flex-end; gap: 4px; margin-bottom: 16px; }
+form.language button { background: transparent; color: var(--muted); padding: 4px 10px; font-weight: 400; }
+form.language button[aria-current] { background: #243140; color: var(--text); }

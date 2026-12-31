@@ -11,6 +11,7 @@ The UI is server-rendered HTML in `conauth/web/templates/` with CSS in `conauth/
 | `POST /login` | Checks `CONAUTH_ADMIN_PASSWORD`. Rate-limited by IP and globally, with lockout. CSRF required. A foreign Origin is rejected. Chrome `Origin: null` from `Referrer-Policy: no-referrer` is accepted with a valid CSRF token. If TOTP is enabled, a correct password starts a short-lived pending login and redirects to `/login/totp` without creating the admin session |
 | `GET /login/totp` | Second login step when TOTP is enabled. Requires the pending-login cookie from a successful password check |
 | `POST /login/totp` | Accepts a 6-digit TOTP code or a one-time recovery code, then creates the admin session. Rate-limited. CSRF and Origin rules match login |
+| `POST /language` | Stores the page language, `fr` or `en`, and returns to the current page. CSRF and Origin rules match login |
 | `POST /logout` | Revokes the server-side admin session and clears the cookie |
 | `GET /authorize` | Login, then consent. When TOTP is enabled, consent waits until the TOTP step succeeds |
 | `POST /authorize` | Approve or deny. CSRF required. Same Origin rules as login |
@@ -27,6 +28,14 @@ Login, consent, and admin responses set `Content-Security-Policy` with `frame-an
 The process refuses to start unless `CONAUTH_ADMIN_PASSWORD` and `CONAUTH_SECRET_KEY` are set to unique values that meet the length checks in [deployment.md](deployment.md). Failed logins add a progressive delay. After repeated failures from one IP, that IP is locked out and later attempts return `429`.
 
 Login `next` must be a relative path that starts with a single `/` and does not start with `//` or `/\`. Only `/admin` and `/authorize?...` are accepted. After login from authorize, the browser returns to that local authorize URL.
+
+## Language
+
+Every page is available in French and English. The first visit follows the browser's `Accept-Language` header, and English is used when neither language is listed. The selector at the top of each page stores the choice for one year in the `conauth_lang` cookie (HttpOnly, SameSite=Lax, Secure under the same rule as the admin cookie).
+
+After a change, the browser returns to the same step. A pending OAuth request is kept. Only known local pages are accepted as the return target. The recovery-codes page has no selector, because reloading it would lose the codes.
+
+Text lives in `conauth/web/i18n.py`, keyed by the English sentence. `tests/test_i18n.py` fails when a page or an error message has no French entry. OAuth JSON errors, logs, and stored audit values stay in English.
 
 ## Optional TOTP
 

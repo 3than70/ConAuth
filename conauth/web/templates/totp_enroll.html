@@ -1,26 +1,26 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="card" style="max-width: 560px; margin: 48px auto;">
-  <h1>Enable two-factor authentication</h1>
-  <p class="muted">Scan the QR code with an authenticator app, or enter the secret or otpauth URI by hand. Then confirm with a 6-digit code. Two-factor authentication stays off until that code is accepted.</p>
-  {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <p><strong>QR code</strong></p>
-  <p><img class="totp-qr" src="{{ qr_data_uri }}" alt="QR code for the authenticator otpauth URI" width="192" height="192"></p>
-  <p><strong>Secret</strong></p>
+  <h1>{{ t("Enable two-factor authentication") }}</h1>
+  <p class="muted">{{ t("Scan the QR code with an authenticator app, or enter the secret or otpauth URI by hand. Then confirm with a 6-digit code. Two-factor authentication stays off until that code is accepted.") }}</p>
+  {% if error %}<p class="error">{{ t(error) }}</p>{% endif %}
+  <p><strong>{{ t("QR code") }}</strong></p>
+  <p><img class="totp-qr" src="{{ qr_data_uri }}" alt="{{ t('QR code for the authenticator otpauth URI') }}" width="192" height="192"></p>
+  <p><strong>{{ t("Secret") }}</strong></p>
   <p><code>{{ secret }}</code></p>
-  <p><strong>otpauth URI</strong></p>
+  <p><strong>{{ t("otpauth URI") }}</strong></p>
   <p><code>{{ otpauth_uri }}</code></p>
   <form method="post" action="/admin/totp/confirm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="code">Authentication code</label>
+    <label for="code">{{ t("Authentication code") }}</label>
     <input id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus>
     <div class="row" style="margin-top: 16px;">
-      <button type="submit">Confirm and enable</button>
+      <button type="submit">{{ t("Confirm and enable") }}</button>
     </div>
   </form>
   <form method="post" action="/admin/totp/cancel" style="margin-top: 12px;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="secondary" type="submit">Cancel</button>
+    <button class="secondary" type="submit">{{ t("Cancel") }}</button>
   </form>
 </div>
 {% endblock %}

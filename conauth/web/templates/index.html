@@ -3,31 +3,31 @@
 <header class="top">
   <div>
     <h1>ConAuth</h1>
-    <p class="muted">OAuth 2.1 bridge for remote MCP</p>
+    <p class="muted">{{ t("OAuth 2.1 bridge for remote MCP") }}</p>
   </div>
-  <a class="btn" href="/admin">Admin</a>
+  <a class="btn" href="/admin">{{ t("Admin") }}</a>
 </header>
 <div class="card">
-  <h2>Remote MCP endpoints</h2>
+  <h2>{{ t("Remote MCP endpoints") }}</h2>
   {% if authenticated %}
-  <p class="muted">Connect Claude, ChatGPT, Gemini, or Grok to one of these Streamable HTTP URLs. Each endpoint requires an OAuth 2.1 access token.</p>
+  <p class="muted">{{ t("Connect Claude, ChatGPT, Gemini, or Grok to one of these Streamable HTTP URLs. Each endpoint requires an OAuth 2.1 access token.") }}</p>
   <ul>
     {% for server in servers %}
     <li><code>{{ server.endpoint }}</code></li>
     {% else %}
-    <li class="muted">No MCP servers configured.</li>
+    <li class="muted">{{ t("No MCP servers configured.") }}</li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">Sign in as admin to view configured MCP endpoints.</p>
+  <p class="muted">{{ t("Sign in as admin to view configured MCP endpoints.") }}</p>
   {% endif %}
 </div>
 <div class="card">
-  <h2>Discovery</h2>
+  <h2>{{ t("Discovery") }}</h2>
   <ul>
-    <li><a href="/.well-known/oauth-protected-resource">Protected resource metadata</a></li>
-    <li><a href="/.well-known/oauth-authorization-server">Authorization server metadata</a></li>
-    <li><a href="/health">Health</a></li>
+    <li><a href="/.well-known/oauth-protected-resource">{{ t("Protected resource metadata") }}</a></li>
+    <li><a href="/.well-known/oauth-authorization-server">{{ t("Authorization server metadata") }}</a></li>
+    <li><a href="/health">{{ t("Health") }}</a></li>
   </ul>
 </div>
 {% endblock %}

@@ -50,7 +50,7 @@ SQLite or PostgreSQL         conauth/db.py
 | `conauth/redact.py` | Redaction of upstream bodies and stdio stderr |
 | `conauth/oauth/` | Authorization server, PKCE, DCR, CIMD |
 | `conauth/mcp/` | Streamable HTTP bridge, stdio supervisor, HTTP proxy |
-| `conauth/web/` | Server-rendered login, consent, admin, CSRF, sessions |
+| `conauth/web/` | Server-rendered login, consent, admin, CSRF, sessions, French and English text (`i18n.py`) |
 | `conauth/demo_mcp.py` | Bundled stdio demo (`echo`, `add`, `ping`) |
 
 Config lookup order: `CONAUTH_CONFIG` if set, then `./conauth.yaml`, then `./conauth.example.yaml`.
@@ -197,4 +197,5 @@ Read those files when a request names either command.
 - Do not put secrets, private hostnames, personal data, or machine-local paths in committed files.
 - Do not weaken OAuth, CSRF, origin checks, rate limits, secret checks, or stdio isolation without an explicit request.
 - Prefer the existing tests in `tests/` when changing security behavior. Add a regression test for a security fix.
+- Page text is bilingual. When adding or changing visible text, wrap it in `t()` and add the French entry in `conauth/web/i18n.py`.
 - Keep CI green: ruff, pytest, and the Docker build.
