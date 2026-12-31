@@ -177,3 +177,12 @@ async def test_other_failures_are_not_replayed(connect, failure) -> None:
         await upstream.request("tools/call", CALL)
     assert (server.initializes, server.calls) == (1, 1)
     assert upstream.status == "running"
+
+
+async def test_bad_request_that_mentions_a_session_keeps_the_shared_one(connect) -> None:
+    server = FakeServer()
+    upstream = await connect(server)
+    server.override = httpx.Response(400, text="invalid argument: No valid session ID provided")
+    with pytest.raises(RuntimeError):
+        await upstream.request("tools/call", CALL)
+    assert (server.initializes, server.calls) == (1, 1)

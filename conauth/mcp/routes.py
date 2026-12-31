@@ -258,7 +258,7 @@ async def mcp_endpoint(server_id: str, request: Request) -> Response:
                             token_hash=token_hash,
                         )
                     )
-            forwarded = await manager.forward(server_id, message)
+            forwarded = await manager.forward(server_id, message, new_session_id)
             if forwarded is not None:
                 if "error" in forwarded:
                     status = "error"

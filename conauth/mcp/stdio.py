@@ -9,6 +9,7 @@ import os
 import pwd
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -179,10 +180,13 @@ class StdioUpstream:
                 pass
         self.status = "stopped"
 
-    async def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def request(
+        self, method: str, params: dict[str, Any] | None = None, on_id: Callable[[int], None] | None = None
+    ) -> dict[str, Any]:
+        """Send a request. on_id receives the id the server sees, which a cancellation must name."""
         if not self._ready.is_set():
             raise RuntimeError(f"MCP server '{self.server_id}' is not ready")
-        return await self._rpc(method, params or {})
+        return await self._rpc(method, params or {}, on_id)
 
     async def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
@@ -271,9 +275,13 @@ class StdioUpstream:
         self.last_error = ""
         self._ready.set()
 
-    async def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _rpc(
+        self, method: str, params: dict[str, Any], on_id: Callable[[int], None] | None = None
+    ) -> dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
+        if on_id is not None:
+            on_id(req_id)
         loop = asyncio.get_running_loop()
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[req_id] = future

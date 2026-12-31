@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -69,7 +70,10 @@ class HttpUpstream:
             self._client = None
         self.status = "stopped"
 
-    async def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def request(
+        self, method: str, params: dict[str, Any] | None = None, on_id: Callable[[int], None] | None = None
+    ) -> dict[str, Any]:
+        """Send a request. on_id receives the id the server sees, which a cancellation must name."""
         if self._client is None:
             raise RuntimeError(f"HTTP MCP server '{self.server_id}' is not started")
         params = params or {}
@@ -80,7 +84,7 @@ class HttpUpstream:
                 return connected
         session_id = self._session_id
         try:
-            message = await self._post(self._request_payload(method, params), session_id)
+            message = await self._post(self._request_payload(method, params, on_id), session_id)
         except AlreadyInitializedError:
             # Clients share one upstream session, so describe the live one.
             return {"jsonrpc": "2.0", "id": None, "result": self._init_result}
@@ -88,7 +92,7 @@ class HttpUpstream:
             connected = await self._connect(session_id, init_params)
             if init_params is not None and connected is not None:
                 return connected
-            message = await self._retry(self._request_payload(method, params))
+            message = await self._retry(self._request_payload(method, params, on_id))
         if message is None:
             raise RuntimeError("upstream returned no JSON-RPC response")
         return message
@@ -104,9 +108,13 @@ class HttpUpstream:
             await self._connect(session_id)
             await self._retry(payload, expect_response=False)
 
-    def _request_payload(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _request_payload(
+        self, method: str, params: dict[str, Any], on_id: Callable[[int], None] | None = None
+    ) -> dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
+        if on_id is not None:
+            on_id(req_id)
         return {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
 
     def _mark_running(self) -> None:
@@ -169,16 +177,8 @@ class HttpUpstream:
     async def _send(self, payload: dict[str, Any], session_id: str | None) -> httpx.Response:
         assert self._client is not None
         assert self.config.url is not None
-        headers = {
-            "Accept": "application/json, text/event-stream",
-            "Content-Type": "application/json",
-            "MCP-Protocol-Version": self.protocol_version,
-            **self.config.headers,
-        }
-        if session_id:
-            headers["Mcp-Session-Id"] = session_id
         try:
-            response = await self._client.post(self.config.url, json=payload, headers=headers)
+            response = await self._client.post(self.config.url, json=payload, headers=self._headers(session_id))
         except (httpx.NetworkError, httpx.RemoteProtocolError, httpx.ConnectTimeout):
             # A read timeout is left out: one slow tool does not mean the upstream is down.
             self._mark_error()
@@ -197,11 +197,30 @@ class HttpUpstream:
                 if "already initialized" in response.text.lower():
                     raise AlreadyInitializedError("upstream session is already initialized")
             if session_id and _session_lost(response):
-                raise SessionLostError("upstream session lost")
+                # A 400 may quote what one client sent. Only drop the session everyone shares if it is gone.
+                if response.status_code == 404 or not await self._session_alive(session_id):
+                    raise SessionLostError("upstream session lost")
             if response.status_code in (502, 503):
                 self._mark_error()
             raise RuntimeError("upstream request failed")
         return response
+
+    async def _session_alive(self, session_id: str) -> bool:
+        assert self._client is not None and self.config.url is not None
+        headers = self._headers(session_id)
+        response = await self._client.post(self.config.url, json=self._request_payload("ping", {}), headers=headers)
+        return response.status_code < 400
+
+    def _headers(self, session_id: str | None) -> dict[str, str]:
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            "MCP-Protocol-Version": self.protocol_version,
+            **self.config.headers,
+        }
+        if session_id:
+            headers["Mcp-Session-Id"] = session_id
+        return headers
 
     def _parse(
         self, response: httpx.Response, payload: dict[str, Any], expect_response: bool = True
