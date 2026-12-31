@@ -4,10 +4,18 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from conauth.crypto import constant_time_equals
-from conauth.db import AccessToken, AuditEvent, OAuthClient, RefreshToken, session_scope, utcnow
+from conauth.db import (
+    AccessToken,
+    AuditEvent,
+    AuthorizationCode,
+    OAuthClient,
+    RefreshToken,
+    session_scope,
+    utcnow,
+)
 from conauth.oauth.helpers import client_public_dict
 from conauth.oauth.routes import expire_unused_clients, revoke_refresh_family
 from conauth.ratelimit import client_ip
@@ -272,6 +280,11 @@ async def revoke_client(request: Request) -> RedirectResponse:
         client = session.get(OAuthClient, client_id)
         if client:
             client.revoked_at = now
+        session.execute(
+            update(AuthorizationCode)
+            .where(AuthorizationCode.client_id == client_id, AuthorizationCode.used_at.is_(None))
+            .values(used_at=now)
+        )
         for row in session.scalars(select(AccessToken).where(AccessToken.client_id == client_id)):
             row.revoked_at = now
         for row in session.scalars(select(RefreshToken).where(RefreshToken.client_id == client_id)):

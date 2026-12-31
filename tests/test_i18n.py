@@ -193,7 +193,7 @@ def _message_strings() -> set[str]:
                 name = getattr(node.func, "id", "")
                 if name == "CimdError":
                     literals(node.args[0])
-                elif name in {"_login_page", "_totp_page", "_enroll_page"}:
+                elif name in {"_login_page", "_totp_page", "_enroll_page", "_authorize_error"}:
                     for argument in node.args[1:]:
                         literals(argument)
                 for keyword in node.keywords:
@@ -211,10 +211,13 @@ def _message_strings() -> set[str]:
                     literals(node.value)
                 elif getattr(target, "id", "") == "error":
                     literals(node.value)
-            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "_validate_authorize":
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in {
+                "_check_authorize_params",
+                "_authorize_client",
+            }:
                 for item in ast.walk(node):
-                    if isinstance(item, ast.Return) and isinstance(item.value, ast.Tuple):
-                        literals(item.value.elts[1])
+                    if isinstance(item, ast.Return):
+                        literals(item.value.elts[1] if isinstance(item.value, ast.Tuple) else item.value)
     return found
 
 

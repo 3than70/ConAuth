@@ -197,6 +197,8 @@ FRENCH = {
         "Le client_id CIMD ne doit pas contenir de segments de chemin « . » ou « .. »"
     ),
     "CIMD client_id is missing a host": "Le client_id CIMD ne contient pas d’hôte",
+    "CIMD client_id is too long": "Le client_id CIMD est trop long",
+    "CIMD client_id has an invalid port": "Le port du client_id CIMD n’est pas valide",
     "CIMD client_id resolved to a non-public address": "Le client_id CIMD pointe vers une adresse non publique",
     "CIMD client_id must not target localhost": "Le client_id CIMD ne doit pas cibler localhost",
     "CIMD client_id does not match document URL": "Le client_id CIMD ne correspond pas à l’URL du document",

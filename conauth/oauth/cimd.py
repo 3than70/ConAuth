@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import ipaddress
 import json
 import socket
 import ssl
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlparse
 
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from conauth.db import CimdCache, OAuthClient, utcnow
+from conauth.db import CimdCache, OAuthClient, session_scope, utcnow
 from conauth.oauth.helpers import normalize_grant_types, parse_redirect_uris, redirect_uri_allowed
 from conauth.ratelimit import FetchLimiter
 from conauth.settings import Settings
@@ -21,6 +24,8 @@ from conauth.settings import Settings
 MAX_CIMD_BYTES = 64 * 1024
 CACHE_TTL = timedelta(minutes=10)
 FETCH_TIMEOUT = 5.0
+DNS_TIMEOUT = 3.0
+MAX_CLIENT_ID_LENGTH = 1024
 CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 SPECIAL_USE_NETWORKS = (
     CGNAT_NETWORK,
@@ -35,9 +40,11 @@ SPECIAL_USE_NETWORKS = (
     ipaddress.ip_network("2001:10::/28"),
     ipaddress.ip_network("2001:db8::/32"),
     ipaddress.ip_network("2002::/16"),
+    ipaddress.ip_network("fec0::/10"),
 )
 
 _fetch_limiter: FetchLimiter | None = None
+_dns_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="cimd-dns")
 
 
 class CimdError(ValueError):
@@ -61,7 +68,12 @@ def _limiter(settings: Settings) -> FetchLimiter:
 
 
 def validate_client_id_url(client_id: str, settings: Settings) -> None:
-    parsed = urlparse(client_id)
+    if len(client_id) > MAX_CLIENT_ID_LENGTH:
+        raise CimdError("CIMD client_id is too long")
+    try:
+        parsed = urlparse(client_id)
+    except ValueError as exc:
+        raise CimdError("CIMD client_id must be an HTTPS URL") from exc
     if parsed.scheme == "https":
         pass
     elif parsed.scheme == "http" and settings.cimd_http_allowed():
@@ -76,42 +88,37 @@ def validate_client_id_url(client_id: str, settings: Settings) -> None:
         raise CimdError("CIMD client_id must not contain dot path segments")
     if not parsed.hostname:
         raise CimdError("CIMD client_id is missing a host")
-    if not settings.cimd_private_allowed():
-        resolve_public_addresses(parsed.hostname)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise CimdError("CIMD client_id has an invalid port") from exc
 
 
-def resolve_public_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    addresses = resolve_host_addresses(hostname)
+async def resolve_public_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    addresses = await resolve_host_addresses(hostname)
     for ip in addresses:
         if not is_global_unicast(ip):
             raise CimdError("CIMD client_id resolved to a non-public address")
     return addresses
 
 
-def resolve_host_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+async def resolve_host_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     if not hostname:
         raise CimdError("CIMD client_id is missing a host")
-    lowered = hostname.lower().rstrip(".")
-    if lowered in {"localhost", "127.0.0.1", "::1"}:
-        literal = _parse_literal(hostname)
-        if literal is not None:
-            return [literal]
-        raise CimdError("CIMD client_id must not target localhost")
     literal = _parse_literal(hostname)
     if literal is not None:
         return [literal]
+    if hostname.lower().rstrip(".") == "localhost":
+        raise CimdError("CIMD client_id must not target localhost")
+    # The lookup blocks its thread for as long as the client's DNS server takes to answer.
+    lookup = functools.partial(socket.getaddrinfo, hostname, None, type=socket.SOCK_STREAM)
     try:
-        infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
+        infos = await asyncio.wait_for(
+            asyncio.get_running_loop().run_in_executor(_dns_executor, lookup), timeout=DNS_TIMEOUT
+        )
+    except (OSError, TimeoutError, UnicodeError) as exc:
         raise CimdError(f"unable to resolve CIMD host: {hostname}") from exc
-    addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
-    seen: set[str] = set()
-    for info in infos:
-        ip = normalize_ip(ipaddress.ip_address(info[4][0]))
-        key = str(ip)
-        if key not in seen:
-            seen.add(key)
-            addresses.append(ip)
+    addresses = list(dict.fromkeys(normalize_ip(ipaddress.ip_address(info[4][0])) for info in infos))
     if not addresses:
         raise CimdError(f"unable to resolve CIMD host: {hostname}")
     return addresses
@@ -175,7 +182,7 @@ def _parse_document(client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise CimdError("CIMD grant_types are not supported")
     return {
         "client_id": client_id,
-        "client_name": str(payload.get("client_name") or urlparse(client_id).hostname or "CIMD client"),
+        "client_name": str(payload.get("client_name") or urlparse(client_id).hostname or "CIMD client")[:256],
         "redirect_uris": [str(uri) for uri in redirect_uris],
         "token_endpoint_auth_method": "none",
         "grant_types": [] if payload.get("grant_types") is None else grant_types,
@@ -214,11 +221,9 @@ async def _pinned_get(client_id: str, settings: Settings) -> tuple[int, dict[str
     hostname = parsed.hostname or ""
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     if settings.cimd_private_allowed():
-        addresses = resolve_host_addresses(hostname)
-        if hostname.lower() in {"localhost"} and not addresses:
-            raise CimdError("CIMD client_id must not target localhost")
+        addresses = await resolve_host_addresses(hostname)
     else:
-        addresses = resolve_public_addresses(hostname)
+        addresses = await resolve_public_addresses(hostname)
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
@@ -374,43 +379,67 @@ async def _read_chunked(reader: asyncio.StreamReader) -> bytes:
     return bytes(body)
 
 
-async def resolve_client(session: Session, client_id: str, settings: Settings) -> OAuthClient | None:
-    existing = session.get(OAuthClient, client_id)
-    if existing and existing.revoked_at is None and existing.registration_type != "cimd":
-        return existing
-    if not is_cimd_client_id(client_id):
-        return existing if existing and existing.revoked_at is None else None
+async def resolve_client(client_id: str, settings: Settings) -> OAuthClient | None:
+    """Find the client of an authorization request.
 
-    cache = session.get(CimdCache, client_id)
-    now = utcnow()
-    document: dict[str, Any] | None = None
-    if cache is not None:
-        expires = cache.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=now.tzinfo)
-        if expires > now:
-            document = json.loads(cache.document)
-        else:
-            session.delete(cache)
-            cache = None
+    A CIMD client is returned without being stored: see approve_client. No database session
+    stays open during the fetch, so slow hosts cannot use up the connection pool.
+    """
+    if not is_cimd_client_id(client_id):
+        with session_scope() as session:
+            client = session.get(OAuthClient, client_id)
+            return client if client is not None and client.revoked_at is None else None
+
+    document = _cached_document(client_id)
     if document is None:
         document = await fetch_cimd(client_id, settings)
-        cache_row = cache or CimdCache(client_id=client_id, document="{}", expires_at=now)
-        cache_row.document = json.dumps(document)
-        cache_row.fetched_at = now
-        cache_row.expires_at = now + CACHE_TTL
-        session.merge(cache_row)
+        now = utcnow()
+        with session_scope() as session:
+            session.execute(delete(CimdCache).where(CimdCache.expires_at <= now))
+            session.merge(
+                CimdCache(
+                    client_id=client_id,
+                    document=json.dumps(document),
+                    fetched_at=now,
+                    expires_at=now + CACHE_TTL,
+                )
+            )
+    return OAuthClient(
+        client_id=client_id,
+        client_name=document["client_name"],
+        redirect_uris=json.dumps(document["redirect_uris"]),
+        token_endpoint_auth_method=document["token_endpoint_auth_method"],
+        grant_types=json.dumps(document.get("grant_types") or []),
+        registration_type="cimd",
+    )
 
-    client = existing or OAuthClient(client_id=client_id)
-    client.client_name = document["client_name"]
-    client.redirect_uris = json.dumps(document["redirect_uris"])
-    client.token_endpoint_auth_method = document["token_endpoint_auth_method"]
-    client.grant_types = json.dumps(document.get("grant_types") or [])
-    client.registration_type = "cimd"
-    client.client_secret_hash = None
-    session.merge(client)
-    session.flush()
-    return client
+
+def _cached_document(client_id: str) -> dict[str, Any] | None:
+    with session_scope() as session:
+        cache = session.get(CimdCache, client_id)
+        if cache is None:
+            return None
+        now = utcnow()
+        expires = cache.expires_at if cache.expires_at.tzinfo else cache.expires_at.replace(tzinfo=now.tzinfo)
+        return json.loads(cache.document) if expires > now else None
+
+
+def approve_client(session: Session, client: OAuthClient) -> None:
+    """Record that the admin approved this client. A CIMD client is stored only from here."""
+    stored = session.get(OAuthClient, client.client_id)
+    if client.registration_type == "cimd":
+        if stored is None:
+            stored = OAuthClient(client_id=client.client_id)
+            session.add(stored)
+        stored.client_name = client.client_name
+        stored.redirect_uris = client.redirect_uris
+        stored.token_endpoint_auth_method = client.token_endpoint_auth_method
+        stored.grant_types = client.grant_types
+        stored.registration_type = "cimd"
+        stored.client_secret_hash = None
+        stored.revoked_at = None
+    if stored is not None:
+        stored.last_used_at = utcnow()
 
 
 def redirect_registered(client: OAuthClient, redirect_uri: str) -> bool:
