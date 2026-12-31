@@ -606,6 +606,7 @@ async def token(request: Request) -> JSONResponse:
             for item in old_access:
                 if item.token_hash != new_hash:
                     item.revoked_at = now
+            resolved.last_used_at = now
             return JSONResponse(_public_token_payload(tokens))
 
     return _oauth_error("unsupported_grant_type", "grant_type must be authorization_code or refresh_token")

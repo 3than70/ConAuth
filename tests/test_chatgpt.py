@@ -5,10 +5,14 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from conauth.db import OAuthClient, session_scope, utcnow
 from conauth.oauth.cimd import CimdError, _parse_document
+from conauth.oauth.routes import expire_unused_clients
+from conauth.settings import Settings
 from fastapi.testclient import TestClient
 
 from tests.oauth_helpers import authorize_code, pkce_pair
@@ -175,6 +179,20 @@ def test_chatgpt_connects_with_dcr(client: TestClient) -> None:
     assert "from chatgpt" in call_echo(client, tokens["access_token"])
     refreshed = refresh(client, client_id, tokens["refresh_token"])
     assert refreshed.status_code == 200, refreshed.text
+
+
+def test_dcr_client_in_use_does_not_expire(client: TestClient, settings: Settings) -> None:
+    # ChatGPT registers once per connection, then only refreshes its token.
+    client_id = register_chatgpt(client)
+    tokens = connect(client, client_id)
+    with session_scope() as session:
+        row = session.get(OAuthClient, client_id)
+        row.last_used_at = utcnow() - timedelta(seconds=settings.unused_client_ttl + 60)
+    refreshed = refresh(client, client_id, tokens["refresh_token"])
+    assert refreshed.status_code == 200, refreshed.text
+    expire_unused_clients(settings)
+    again = refresh(client, client_id, refreshed.json()["refresh_token"])
+    assert again.status_code == 200, again.text
 
 
 @pytest.mark.parametrize("supported", [None, [], ["private_key_jwt"], "none"])
