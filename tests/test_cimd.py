@@ -7,7 +7,14 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from conauth.oauth.cimd import CimdError, fetch_cimd, is_global_unicast, reset_cimd_limiter, validate_client_id_url
+from conauth.oauth.cimd import (
+    CimdError,
+    _parse_document,
+    fetch_cimd,
+    is_global_unicast,
+    reset_cimd_limiter,
+    validate_client_id_url,
+)
 from conauth.settings import Settings
 from fastapi.testclient import TestClient
 
@@ -34,7 +41,18 @@ class _CimdHandler(BaseHTTPRequestHandler):
         return
 
 
-def test_cimd_authorization_flow(client: TestClient) -> None:
+JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+
+
+@pytest.mark.parametrize(
+    "grant_types",
+    [
+        ["authorization_code", "refresh_token"],
+        # Published by https://claude.ai/oauth/mcp-oauth-client-metadata
+        ["authorization_code", "refresh_token", JWT_BEARER],
+    ],
+)
+def test_cimd_authorization_flow(client: TestClient, grant_types: list[str]) -> None:
     server = HTTPServer(("127.0.0.1", 0), _CimdHandler)
     port = server.server_address[1]
     client_id = f"http://127.0.0.1:{port}/client.json"
@@ -44,7 +62,7 @@ def test_cimd_authorization_flow(client: TestClient) -> None:
         "client_name": "CIMD Test Client",
         "redirect_uris": [redirect_uri],
         "token_endpoint_auth_method": "none",
-        "grant_types": ["authorization_code", "refresh_token"],
+        "grant_types": grant_types,
     }
     _CimdHandler.content_type = "application/json"
     _CimdHandler.body_override = None
@@ -70,6 +88,15 @@ def test_cimd_authorization_flow(client: TestClient) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cimd_stores_only_supported_grant_types() -> None:
+    client_id = "https://client.example/metadata.json"
+    document = {"client_id": client_id, "redirect_uris": ["https://client.example/callback"]}
+    parsed = _parse_document(client_id, {**document, "grant_types": ["authorization_code", JWT_BEARER]})
+    assert parsed["grant_types"] == ["authorization_code"]
+    with pytest.raises(CimdError, match="grant_types"):
+        _parse_document(client_id, {**document, "grant_types": ["refresh_token", JWT_BEARER]})
 
 
 def test_cimd_rejects_non_json_content_type(client: TestClient) -> None:
