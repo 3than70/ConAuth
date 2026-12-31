@@ -39,6 +39,7 @@ from conauth.oauth.helpers import (
     resource_url,
 )
 from conauth.oauth.pkce import pkce_format_valid
+from conauth.ratelimit import client_ip
 from conauth.totp import totp_is_enabled, verify_totp_or_recovery
 from conauth.web.csrf import CSRF_FIELD, ensure_csrf_token, safe_login_next, validate_browser_post
 from conauth.web.headers import consent_csp
@@ -104,12 +105,6 @@ def _aware(value):
 
 def _server_ids(request: Request) -> set[str]:
     return set(request.app.state.manager.config.mcp_servers)
-
-
-def _client_ip(request: Request) -> str:
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
 
 
 def _csrf_from_form(form: dict[str, Any]) -> str:
@@ -200,7 +195,7 @@ async def register_client(request: Request) -> JSONResponse:
     settings = _settings(request)
     expire_unused_clients(settings)
     limiter = request.app.state.dcr_limiter
-    ip = _client_ip(request)
+    ip = client_ip(request)
     if not limiter.allow(ip):
         return _oauth_error("temporarily_unavailable", "registration rate limit exceeded", 429)
     try:
@@ -670,7 +665,7 @@ async def login(
     settings = _settings(request)
     templates = request.app.state.templates
     guard = request.app.state.login_guard
-    ip = _client_ip(request)
+    ip = client_ip(request)
     next_value = safe_login_next(next)
     if not validate_browser_post(request, csrf_token):
         return _login_page(request, next_value, "CSRF check failed", 403)
@@ -761,7 +756,7 @@ async def login_totp_post(
     settings = _settings(request)
     templates = request.app.state.templates
     guard = request.app.state.totp_guard
-    ip = _client_ip(request)
+    ip = client_ip(request)
     next_value = pending_login_next(request)
     if not validate_browser_post(request, csrf_token):
         return _totp_page(request, "CSRF check failed", 403)

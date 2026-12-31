@@ -23,6 +23,8 @@ def main() -> None:
         host=settings.host,
         port=settings.port,
         reload=False,
+        proxy_headers=True,
+        forwarded_allow_ips=settings.trusted_proxies,
     )
 
 

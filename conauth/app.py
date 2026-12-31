@@ -73,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lockout_failures=settings.login_lockout_failures,
         lockout_seconds=settings.login_lockout_seconds,
         delay_base=settings.login_delay_base,
+        # Reached only after the correct password. A 6-digit code needs a hard limit.
+        global_blocks=True,
     )
     app.state.dcr_limiter = DualWindowLimiter(
         ip_limit=settings.dcr_ip_limit,

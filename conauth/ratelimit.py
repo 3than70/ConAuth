@@ -2,8 +2,25 @@
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections import defaultdict, deque
+
+from fastapi import Request
+
+MAX_TRACKED_KEYS = 10_000
+
+
+def client_ip(request: Request) -> str:
+    """Key that rate limits use for one visitor. An IPv6 visitor controls a whole /64."""
+    host = request.client.host if request.client and request.client.host else "unknown"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is None:
+        return str(ipaddress.ip_network((address, 64), strict=False))
+    return host
 
 
 class SlidingWindow:
@@ -20,6 +37,10 @@ class SlidingWindow:
 
     def hit(self, key: str, window_seconds: float, now: float | None = None) -> int:
         stamp = time.monotonic() if now is None else now
+        if len(self._hits) >= MAX_TRACKED_KEYS:
+            for known in list(self._hits):
+                if not self.count(known, window_seconds, stamp):
+                    del self._hits[known]
         self.count(key, window_seconds, stamp)
         self._hits[key].append(stamp)
         return len(self._hits[key])
@@ -32,7 +53,11 @@ class SlidingWindow:
 
 
 class LoginGuard:
-    """Rate-limit POST /login by IP and globally, with lockout and progressive delay."""
+    """Rate-limit sign-in attempts by IP, with lockout and progressive delay.
+
+    The global limit refuses attempts only when global_blocks is set. Otherwise anyone could
+    keep the admin out by sending wrong passwords, so it only slows attempts down.
+    """
 
     def __init__(
         self,
@@ -42,6 +67,7 @@ class LoginGuard:
         lockout_failures: int,
         lockout_seconds: int,
         delay_base: float,
+        global_blocks: bool = False,
     ) -> None:
         self.ip_limit = ip_limit
         self.global_limit = global_limit
@@ -49,6 +75,7 @@ class LoginGuard:
         self.lockout_failures = lockout_failures
         self.lockout_seconds = lockout_seconds
         self.delay_base = delay_base
+        self.global_blocks = global_blocks
         self.attempts = SlidingWindow()
         self.failures = SlidingWindow()
         self._lockouts: dict[str, float] = {}
@@ -70,9 +97,12 @@ class LoginGuard:
         now = time.monotonic()
         if self.attempts.count(f"ip:{ip}", self.window_seconds, now) >= self.ip_limit:
             return self.window_seconds
-        if self.attempts.count("global", self.window_seconds, now) >= self.global_limit:
+        if self.global_blocks and self._over_global_limit():
             return self.window_seconds
         return None
+
+    def _over_global_limit(self) -> bool:
+        return self.attempts.count("global", self.window_seconds) >= self.global_limit
 
     def record_attempt(self, ip: str) -> None:
         self.attempts.hit(f"ip:{ip}", self.window_seconds)
@@ -80,9 +110,10 @@ class LoginGuard:
 
     def failure_delay(self, ip: str) -> float:
         failures = self.failures.count(f"ip:{ip}", self.window_seconds)
-        if failures <= 0 or self.delay_base <= 0:
-            return 0.0
-        return min(self.delay_base * (2 ** (failures - 1)), 8.0)
+        delay = self.delay_base * (2 ** (failures - 1)) if failures > 0 else 0.0
+        if self._over_global_limit():
+            delay = max(delay, self.delay_base * 8)
+        return min(delay, 8.0)
 
     def record_failure(self, ip: str) -> None:
         count = self.failures.hit(f"ip:{ip}", self.window_seconds)

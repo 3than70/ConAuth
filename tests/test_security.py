@@ -8,10 +8,13 @@ from conauth.app import create_app
 from conauth.crypto import constant_time_equals
 from conauth.db import AuditEvent, session_scope
 from conauth.mcp.stdio import isolated_env
+from conauth.ratelimit import LoginGuard, SlidingWindow, client_ip
 from conauth.settings import Settings, reset_settings
+from fastapi import Request
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import select
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from tests.conftest import TEST_ADMIN_PASSWORD, TEST_SECRET_KEY, TEST_STATIC_TOKEN
 from tests.oauth_helpers import ORIGIN, csrf_token
@@ -143,23 +146,50 @@ def test_login_rate_limit_and_lockout(monkeypatch: pytest.MonkeyPatch, tmp_path:
         assert again.headers.get("retry-after")
 
 
-def test_login_global_rate_limit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_login_flood_does_not_lock_the_admin_out(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _base_env(monkeypatch, tmp_path)
-    monkeypatch.setenv("CONAUTH_LOGIN_IP_LIMIT", "50")
     monkeypatch.setenv("CONAUTH_LOGIN_GLOBAL_LIMIT", "2")
-    monkeypatch.setenv("CONAUTH_LOGIN_LOCKOUT_FAILURES", "50")
+    monkeypatch.setenv("CONAUTH_LOGIN_LOCKOUT_FAILURES", "2")
     settings = Settings(_env_file=None)
-    with TestClient(create_app(settings)) as client:
-        token = csrf_token(client)
-        payload = {"password": "wrong-password", "next": "/admin", "csrf_token": token}
-        assert client.post("/login", data=payload, headers=ORIGIN).status_code == 401
-        assert client.post("/login", data=payload, headers=ORIGIN).status_code == 401
-        limited = client.post(
-            "/login",
-            data={"password": TEST_ADMIN_PASSWORD, "next": "/admin", "csrf_token": token},
-            headers=ORIGIN,
-        )
-        assert limited.status_code == 429
+    app = create_app(settings)
+
+    def login(ip: str, password: str) -> int:
+        with TestClient(ProxyHeadersMiddleware(app, trusted_hosts="testclient")) as client:
+            data = {"password": password, "next": "/admin", "csrf_token": csrf_token(client)}
+            headers = {**ORIGIN, "X-Forwarded-For": ip}
+            return client.post("/login", data=data, headers=headers, follow_redirects=False).status_code
+
+    assert [login("203.0.113.1", "wrong-password") for _ in range(3)] == [401, 429, 429]
+    assert login("203.0.113.2", "wrong-password") == 401
+    assert login("198.51.100.7", TEST_ADMIN_PASSWORD) == 303
+
+
+def test_global_limit_slows_logins_and_blocks_codes() -> None:
+    limits = {
+        "ip_limit": 10, "global_limit": 2, "window_seconds": 60,
+        "lockout_failures": 5, "lockout_seconds": 60, "delay_base": 0.25,
+    }
+    login, codes = LoginGuard(**limits), LoginGuard(**limits, global_blocks=True)
+    for guard in (login, codes):
+        assert guard.failure_delay("visitor") == 0
+        guard.record_attempt("a")
+        guard.record_attempt("b")
+    assert login.retry_after("visitor") is None
+    assert login.failure_delay("visitor") == 2
+    assert codes.retry_after("visitor") == 60
+
+
+def test_rate_limit_key_groups_ipv6_and_stays_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    def key(host: str) -> str:
+        return client_ip(Request({"type": "http", "client": (host, 1)}))
+
+    assert key("2001:db8::1") == key("2001:db8::ffff") != key("2001:db8:0:1::1")
+    assert key("203.0.113.1") == "203.0.113.1"
+    monkeypatch.setattr("conauth.ratelimit.MAX_TRACKED_KEYS", 3)
+    window = SlidingWindow()
+    for index in range(20):
+        window.hit(str(index), 5, now=index * 10)
+    assert len(window._hits) <= 3
 
 
 def test_constant_time_compare_is_length_safe() -> None:

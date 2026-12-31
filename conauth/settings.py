@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     static_token_break_glass: bool = Field(default=False, alias="CONAUTH_STATIC_TOKEN_BREAK_GLASS")
     host: str = Field(default="0.0.0.0", alias="CONAUTH_HOST")
     port: int = Field(default=8080, alias="CONAUTH_PORT")
+    trusted_proxies: str = Field(default="127.0.0.1,::1", alias="CONAUTH_TRUSTED_PROXIES")
     access_token_ttl: int = Field(default=3600, alias="CONAUTH_ACCESS_TOKEN_TTL")
     refresh_token_ttl: int = Field(default=60 * 60 * 24 * 30, alias="CONAUTH_REFRESH_TOKEN_TTL")
     auth_code_ttl: int = Field(default=60, alias="CONAUTH_AUTH_CODE_TTL")

@@ -10,6 +10,7 @@ from conauth.crypto import constant_time_equals
 from conauth.db import AccessToken, AuditEvent, OAuthClient, RefreshToken, session_scope, utcnow
 from conauth.oauth.helpers import client_public_dict
 from conauth.oauth.routes import expire_unused_clients, revoke_refresh_family
+from conauth.ratelimit import client_ip
 from conauth.totp import (
     cancel_totp_enrollment,
     confirm_totp_enrollment,
@@ -178,7 +179,7 @@ async def totp_confirm(request: Request) -> HTMLResponse | RedirectResponse:
     if secret is None:
         return _admin_redirect()
     guard = request.app.state.totp_guard
-    ip = request.client.host if request.client and request.client.host else "unknown"
+    ip = client_ip(request)
     retry_after = guard.retry_after(ip)
     if retry_after is not None:
         response = _enroll_page(request, secret, "Too many attempts", 429)
@@ -234,7 +235,7 @@ async def totp_disable(request: Request) -> HTMLResponse | RedirectResponse:
     password = str(form.get("password") or "")
     code = str(form.get("code") or "")
     guard = request.app.state.totp_guard
-    ip = request.client.host if request.client and request.client.host else "unknown"
+    ip = client_ip(request)
     retry_after = guard.retry_after(ip)
     if retry_after is not None:
         response = await _admin_dashboard(request, error="Too many attempts")
